@@ -1,0 +1,189 @@
+import { Editor } from '../model/editor.ts'
+import { example } from '../model/example.ts'
+import { decode, encode, fileLimit } from '../model/files.ts'
+import type { Mode } from '../model/camera.ts'
+import type { Vec } from '../model/geometry.ts'
+import { current, newProject } from '../model/project.ts'
+import type { Project } from '../model/project.ts'
+import { spawnPoint } from '../model/tools.ts'
+import type { Tool } from '../model/tools.ts'
+import { Workspace } from './workspace.ts'
+import { ScriptPlayer, scriptMenu } from './scripts.ts'
+import { el } from './layout.ts'
+import { confirmDialog, createDialog, help, library, nameDialog } from './dialogs.ts'
+
+export class App {
+  private editor = new Editor(example())
+  private workspace = new Workspace(this.editor)
+  private player = new ScriptPlayer()
+  private dialog = el('modal') as HTMLDialogElement
+  private file = el('file') as HTMLInputElement
+
+  constructor() {
+    this.file.onchange = () => this.load()
+    window.addEventListener('beforeunload', event => {
+      if (this.editor.dirty) { event.preventDefault(); event.returnValue = true }
+    })
+    document.addEventListener('click', e => {
+      const target = e.target as HTMLElement
+      const action = target.closest<HTMLElement>('[data-action]')?.dataset.action
+      if (action !== 'cameras') this.workspace.cameraMenu(false)
+      if (action) this.command(action, e.shiftKey)
+    })
+    document.addEventListener('change', e => {
+      const target = e.target
+      if (!(target instanceof HTMLInputElement)) return
+      const kind = target.dataset.position ? 'position' : target.dataset.origin ? 'origin' : null
+      const s = this.editor.sprite
+      if (!kind || !s) return
+      const index = Number(target.dataset[kind])
+      const old = kind === 'position' ? s.position : current(s).origin
+      const value: Vec = [...old]
+      value[index] = target.valueAsNumber
+      const error = kind === 'position' ? this.editor.position(value) : this.editor.setOrigin(value)
+      if (error) {
+        this.workspace.notify(error)
+        target.value = String(old[index])
+      }
+    })
+    document.addEventListener('keydown', e => this.keyboard(e))
+  }
+
+  private replace(project: Project) {
+    this.editor = new Editor(project)
+    this.workspace.open(this.editor)
+  }
+
+  private confirmReplace(next: () => void) {
+    if (!this.editor.dirty) next()
+    else confirmDialog('Discard changes?', 'The current project has unsaved changes.', 'Discard', next)
+  }
+
+  private async load() {
+    const file = this.file.files?.[0]
+    this.file.value = ''
+    if (!file) return
+    try {
+      if (file.size > fileLimit) throw new Error()
+      const project = decode(await file.arrayBuffer())
+      this.confirmReplace(() => this.replace(project))
+    } catch {
+      this.workspace.notify('Could not open this file. Choose a valid .3dscratch project.')
+    }
+  }
+
+  private save() {
+    const a = document.createElement('a')
+    a.download = this.editor.project.name.replace(/[^\p{L}\p{N} _.-]/gu, '_') + '.3dscratch'
+    a.href = URL.createObjectURL(new Blob([encode(this.editor.project)], { type: 'application/octet-stream' }))
+    a.click()
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 30000)
+    this.editor.markSaved()
+    this.workspace.refreshTitle()
+    this.workspace.notify('Download started · ' + a.download)
+  }
+
+  private command(action: string, reverse = false) {
+    const [cmd, arg] = action.split(':')
+    const index = Number(arg)
+    const w = this.workspace
+    const e = this.editor
+    const s = e.sprite
+    const p = e.project
+    if (this.player.running) {
+      if (cmd === 'keep' || cmd === 'restore') this.player.finish(e, w, cmd === 'keep')
+      return
+    }
+    if (['open', 'new', 'rename', 'help', 'palette', 'costume', 'sprite', 'delete', 'rename-object', 'scripts'].includes(cmd)) {
+      w.release()
+      w.stopPreview()
+    }
+    switch (cmd) {
+      case 'close': this.dialog.close(); break
+      case 'undo': e.undo(); break
+      case 'redo': e.redo(); break
+      case 'new':
+        this.confirmReplace(() => createDialog('project', 'Untitled', (name, size, grass) => this.replace(newProject(name, size, grass))))
+        break
+      case 'example': this.dialog.close(); this.replace(example()); break
+      case 'open': this.file.click(); break
+      case 'save': this.save(); break
+      case 'rename': nameDialog('Rename project', p.name, n => e.rename(p, n)); break
+      case 'help': help(); break
+      case 'scripts': scriptMenu(e); break
+      case 'run': this.dialog.close(); this.player.start(index, e, w); break
+      case 'slot': w.selectSlot(index); break
+      case 'material': this.dialog.close(); w.choose(index); break
+      case 'palette': library(w.material, w.slot); break
+      case 'tool': w.setTool(arg as Tool); break
+      case 'grid': case 'bounds': case 'expand': w.toggle(cmd); break
+      case 'cameras': w.cameraMenu(el('cameras').hidden); break
+      case 'mode': w.camera(arg as Mode | 'whole'); break
+      case 'frame': w.camera('frame'); break
+      case 'stage': e.select(null); break
+      case 'select': e.select(p.sprites[index]); break
+      case 'visible': e.toggle(p.sprites[index]); break
+      case 'sprite':
+        createDialog('sprite', 'Sprite ' + (p.sprites.length + 1), (name, size) =>
+          e.addSprite(name, size, spawnPoint(p.stage, w.cam.eye, w.cam.forward)))
+        break
+      default:
+        if (!s) return
+        switch (cmd) {
+          case 'edit': e.select(s, true); break
+          case 'back': e.select(s); break
+          case 'rotate': w.notify(e.turn(index, reverse ? -1 : 1)); break
+          case 'wear': w.stopPreview(); w.notify(e.switchCostume(index)); break
+          case 'play': w.play(); break
+          case 'costume':
+            createDialog('costume', 'Costume ' + (s.costumes.length + 1), (name, size) => e.addCostume(name, size))
+            break
+          case 'rename-object': {
+            const item = e.editing ? current(s) : s
+            nameDialog(e.editing ? 'Rename costume' : 'Rename sprite', item.name, n => e.rename(item, n))
+            break
+          }
+          case 'duplicate': w.notify(e.duplicate()); break
+          case 'delete':
+            confirmDialog(e.editing ? 'Delete costume?' : 'Delete sprite?',
+              'Remove ' + (e.editing ? current(s).name : s.name) + ' from this project?', 'Delete', () => {
+                if (e.editing) w.notify(e.deleteCostume())
+                else e.deleteSprite(s)
+              })
+            break
+        }
+    }
+  }
+
+  private keyboard(event: KeyboardEvent) {
+    if (this.dialog.open || event.target instanceof HTMLInputElement || event.altKey) return
+    const key = event.key.toLowerCase()
+    const mod = event.ctrlKey || event.metaKey
+    if (this.player.running) {
+      if (key === 'escape') this.command('restore')
+      if (mod && key === 's') event.preventDefault()
+      return
+    }
+    const shortcuts: Record<string, string> = mod ? {
+      z: event.shiftKey ? 'redo' : 'undo', y: 'redo', o: 'open', s: 'save',
+    } : {
+      '?': 'help', g: 'grid', e: 'palette', home: 'frame', b: 'tool:build', i: 'tool:pick', p: 'tool:paint', h: 'tool:pan', v: 'expand',
+      f: this.workspace.cam.mode === 'fly' ? 'mode:orbit' : 'mode:fly',
+    }
+    if (!mod && key === 'escape') this.workspace.cameraMenu(false)
+    if (!mod && /^[1-9]$/.test(key)) shortcuts[key] = 'slot:' + (Number(key) - 1)
+    if (Object.hasOwn(shortcuts, key)) {
+      event.preventDefault()
+      if (!event.repeat || mod) this.command(shortcuts[key])
+      return
+    }
+    const movement: Record<string, Vec> = {
+      arrowleft: [-1, 0, 0], arrowright: [1, 0, 0], arrowup: [0, 0, 1], arrowdown: [0, 0, -1],
+      pageup: [0, 1, 0], pagedown: [0, -1, 0],
+    }
+    if (!mod && !this.editor.editing && this.editor.sprite && Object.hasOwn(movement, key)) {
+      event.preventDefault()
+      this.workspace.notify(this.editor.move(movement[key]))
+    }
+  }
+}

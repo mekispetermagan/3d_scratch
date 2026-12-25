@@ -1,0 +1,165 @@
+import { add, axes, dot, inside, quarterTurn, rotate, sub } from '../geometry.ts'
+import type { Vec } from '../geometry.ts'
+import { current, fits, spriteBounds, worldCell, VoxelBox } from '../project.ts'
+import type { Project, Sprite } from '../project.ts'
+
+type Axis = 'x' | 'y' | 'z'
+const directions: Record<string, Vec> = {
+  forward: [0, 0, -1], back: [0, 0, 1], left: [1, 0, 0], right: [-1, 0, 0], up: [0, 1, 0], down: [0, -1, 0],
+}
+type Direction = 'forward' | 'back' | 'left' | 'right' | 'up' | 'down'
+
+function someVoxel(sprite: Sprite, test: (p: Vec, id: number) => boolean) {
+  const box = current(sprite).box
+  const b = box.occupied()
+  if (!b) return false
+  for (let x = b.min[0]; x <= b.max[0]; x++)
+    for (let y = b.min[1]; y <= b.max[1]; y++)
+      for (let z = b.min[2]; z <= b.max[2]; z++) {
+        const id = box.get(x, y, z)
+        if (id && test(worldCell(sprite, [x, y, z]), id)) return true
+      }
+  return false
+}
+
+export class Actor {
+  private sprite: Sprite
+  private stage: Stage
+
+  constructor(sprite: Sprite, stage: Stage) {
+    this.sprite = sprite
+    this.stage = stage
+  }
+
+  get name() { return this.sprite.name }
+  get position(): Vec { return [...this.sprite.position] }
+  get costume() { return this.sprite.active }
+  get count() { return this.sprite.costumes.length }
+  get visible() { return this.sprite.visible }
+  get bounds() { return spriteBounds(this.sprite) }
+
+  goTo(position: Vec) {
+    if (!fits({ ...this.sprite, position }, this.stage.size)) return false
+    this.sprite.position = [...position]
+    return true
+  }
+
+  move(delta: Vec) { return this.goTo(add(this.position, delta)) }
+
+  // Local forward is -Z. Left and right are from the actor's perspective.
+  step(direction: Direction, distance = 1) {
+    const delta = rotate(this.sprite.basis, directions[direction])
+    return this.move(delta.map(v => v * distance) as Vec)
+  }
+
+  turn(axis: Axis, sign: 1 | -1 = 1) {
+    const basis = quarterTurn(this.sprite.basis, 'xyz'.indexOf(axis), sign)
+    if (!fits({ ...this.sprite, basis }, this.stage.size)) return false
+    this.sprite.basis = basis
+    return true
+  }
+
+  wear(index: number) {
+    if (!Number.isInteger(index) || !this.sprite.costumes[index]) return false
+    if (!fits({ ...this.sprite, active: index }, this.stage.size)) return false
+    this.sprite.active = index
+    return true
+  }
+
+  nextCostume() { return this.wear((this.costume + 1) % this.count) }
+  show() { this.sprite.visible = true }
+  hide() { this.sprite.visible = false }
+
+  atEdge() {
+    const { min, max } = this.bounds
+    return axes.some(i => min[i] === 0 || max[i] === this.stage.size[i] - 1)
+  }
+
+  touchingTerrain() {
+    return someVoxel(this.sprite, p => !!this.stage.read(p))
+  }
+
+  touching(other: Actor) {
+    const a = this.bounds, b = other.bounds
+    if (axes.some(i => a.min[i] > b.max[i] || b.min[i] > a.max[i])) return false
+    const c = current(other.sprite)
+    return someVoxel(this.sprite, p => {
+      const delta = sub(p, other.position)
+      const local = other.sprite.basis.map(axis => dot(axis, delta)) as Vec
+      return !!c.box.get(...add(c.origin, local))
+    })
+  }
+
+  stamp() {
+    someVoxel(this.sprite, (p, id) => {
+      this.stage.write(p, id)
+      return false
+    })
+  }
+}
+
+// Scripts see only this API. Costume geometry is shared read-only. Mutable
+// poses and stage bytes belong to a disposable preview until explicitly kept.
+export class Stage {
+  readonly actors: readonly Actor[]
+  readonly selected: Actor | undefined
+  private box: VoxelBox
+  private dirty: Vec[] = []
+  private keys: ReadonlySet<string> = new Set()
+
+  constructor(preview: Project, selected: number) {
+    this.box = preview.stage
+    this.actors = preview.sprites.map(s => new Actor(s, this))
+    this.selected = this.actors[selected]
+  }
+  get size(): Vec { return [...this.box.size] }
+  keyPressed(code: string) { return this.keys.has(code) }
+  updateKeys(keys: ReadonlySet<string>) { this.keys = keys }
+  find(name: string) { return this.actors.find(s => s.name === name) }
+  read(p: Vec) { return inside(p, this.box.size) ? this.box.get(...p) : undefined }
+  write(p: Vec, id: number) {
+    if (!this.box.set(p, id)) return false
+    this.dirty.push([...p])
+    return true
+  }
+
+  takeChanges() {
+    const changes = this.dirty
+    this.dirty = []
+    return changes
+  }
+}
+
+export interface Macro {
+  name: string
+  description: string
+  needsSprite?: boolean
+  controls?: string
+  run(stage: Stage): Generator<number, void>
+}
+
+export class Playback {
+  readonly preview: Project
+  readonly stage: Stage
+  private iterator: Generator<number, void>
+
+  constructor(macro: Macro, original: Project, selected: Sprite | null) {
+    this.preview = {
+      name: original.name,
+      stage: new VoxelBox(original.stage.size, original.stage.data.slice()),
+      sprites: original.sprites.map(s => ({ ...s })),
+    }
+    const index = selected ? original.sprites.indexOf(selected) : 0
+    this.stage = new Stage(this.preview, index)
+    this.iterator = macro.run(this.stage)
+  }
+
+  // The host chooses how to wait. Tests can advance the generator immediately.
+  advance(keys: ReadonlySet<string> = new Set()) {
+    this.stage.updateKeys(keys)
+    const { done, value } = this.iterator.next()
+    if (done) return null
+    if (!Number.isFinite(value) || value < 0) throw new Error('Expected a non-negative wait in seconds.')
+    return value
+  }
+}

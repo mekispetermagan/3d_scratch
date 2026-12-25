@@ -1,0 +1,65 @@
+# 3D Scratch
+
+A desktop browser voxel workshop with a finite stage, programmable sprites and editable costumes. The sample project opens on Pinebrook Island. Everything runs locally. This version uses TypeScript macros. Scratch Blocks integration is still to come.
+
+![Pinebrook Island in the editor](docs/editor.png)
+
+## Start here
+
+From the checkout, run `npm run dev` and open the local address Vite prints. The working checkout already has its dependencies. A fresh checkout needs Git, Node.js 22.12 or newer within the 22 series, npm and `npm ci`. Use a desktop browser with WebGL and a mouse.
+
+1. Drag the island to orbit. Scroll to zoom. Right-click a block face to build and left-click a block to remove it. Use **Ctrl Z** to undo.
+2. Select **Fox**. Use the arrows and Page Up / Down to move it. Try a turn, switch costumes, or press the small play button beside **Costumes**.
+3. Choose **Edit costume**. The box now contains only that costume. The red cell is its origin. Try a different material, place a block and press **Done**.
+4. Open **Scripts** and try **Rainbow arch**. **Restore** discards the preview. **Keep** makes the entire result one undoable edit.
+5. Press **F** to fly. Press **Esc** to release the mouse. **Home** returns to an external view of the selection or build.
+6. Select **Bee**, choose **Follow sprite** in the view menu and run **Pilot a sprite**. Steer with the arrow keys and change altitude with Page Up / Down. Press Esc to return to the original pose.
+
+## Editor controls
+
+| Action | Mouse or key |
+| --- | --- |
+| Orbit, pan, zoom | Drag, Shift-drag or middle drag, wheel |
+| Build mode | B, then right-click to place, left-click to remove |
+| Place the first voxel | Right-click the floor grid of an empty box |
+| Recolor an existing voxel | P and left-click |
+| Sample a material | Middle-click, or I and left-click |
+| Select and replace a hotbar slot | 1–9, then E or click a swatch |
+| Free flight | F, mouse look, WASD, Space up, Shift down |
+| Change material in flight | Wheel |
+| Release and recapture the mouse | Esc, then click the view |
+| Camera presets | View menu at the upper left |
+| Grid, focus mode, controls | G, V, ? |
+| Move a selected sprite | Left / right along X, up / down along Z, Page Up / Down along Y |
+| Turn a sprite | X, Y or Z buttons in the inspector. Shift-click reverses the turn |
+| Undo and redo | Ctrl Z and Ctrl Shift Z |
+| Open and save | Ctrl O and Ctrl S |
+
+**New** offers an empty stage, a grass floor or the sample island. **Save** downloads a new `.3dscratch` file. Check that the download completed before closing the page. There is no autosave or server storage.
+
+## Model and file format
+
+- Coordinates start at zero. Y is height. Stage dimensions default to 128 × 128 × 128 and each axis can range from 1 to 256. Costumes default to 16³ and allow 1 to 64 per axis.
+- Each cell uses one byte. Zero means air. The shared versioned palette contains 15 procedural textures and 240 solid colors. A 128³ stage contributes exactly 2 MiB to the uncompressed file. Rendering uses additional memory, including noa's 16-bit chunk buffers.
+- Each sprite has an integer position and one of 24 axis-aligned orientations. The active costume's origin lands at the sprite position. A move, turn or costume switch must keep the origin and all occupied cells inside the stage. Empty margins can overhang. Sprites and scenery can overlap.
+- This build allows 64 sprites, 32 costumes per sprite and 32 MiB of raw voxel data per project. These are editor limits. Highly fragmented scenes can run out of graphics memory sooner. Edit history holds up to 256 actions and limits retained script deltas to 32 MiB, always allowing the latest action.
+- Files begin with `3DSC1`, then a little-endian 32-bit JSON header length, a UTF-8 header, stage bytes and costume bytes in sprite order. Z varies fastest, then Y, then X. The header records the dimensions, names, active costumes, origins, visibility and transforms. Camera, undo history, hotbar and executable code stay outside the file.
+
+## Architecture
+
+| Directory | Responsibility |
+| --- | --- |
+| [src/model](src/model) | Geometry, picking, camera math, editing rules, history and file codec. No DOM, noa or Babylon imports |
+| [src/model/script](src/model/script) | Script operations, deterministic playback and example macros |
+| [src/view](src/view) | noa and Babylon integration, terrain chunks, sprite meshes, guides and browser input |
+| [src/ui](src/ui) | Scene and costume panels, dialogs, file handling, commands and playback timing |
+| [tests](tests) | Node model tests, chunk tests and Chrome smoke test |
+
+The stage and costumes use the same voxel model and editing tools. The renderer loads occupied terrain and an air border. Independent sprite meshes move and rotate without writing into terrain. See [Writing a macro](docs/macros.md) for the programming interface.
+
+## Verification
+
+- `npm test` compiles the pure model and chunk utilities with TypeScript, then runs the Node tests.
+- `npm run build` type-checks the application and creates a production build in `dist/`.
+- `npm run test:browser` builds the application, starts a loopback preview, runs a headless Chrome smoke test through a private debugging pipe and removes the temporary profile. It uses `google-chrome` by default. Set `CHROME_BIN` to a different Chrome executable if necessary.
+- `npm run preview` serves an existing production build.
