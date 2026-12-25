@@ -33,7 +33,7 @@ From the checkout, run `npm run dev` and open the local address Vite prints. The
 | Grid, focus mode, controls | G, V, ? |
 | Move a selected sprite | Left / right along X, up / down along Z, Page Up / Down along Y |
 | Duplicate, rename, save or delete an asset | Right-click its sprite, costume or backdrop thumbnail |
-| Rotate or mirror the voxels | Select the stage or edit a costume, then **Rotate or flip** |
+| Rotate, flip, translate or resize | Choose **Transform costume** in the costume editor or **Transform backdrop** on the stage |
 | Turn a sprite | X, Y or Z buttons in the inspector. Shift-click reverses the turn |
 | Undo and redo | Ctrl Z and Ctrl Shift Z |
 | Open and save | Ctrl O and Ctrl S |
@@ -44,8 +44,6 @@ From the checkout, run `npm run dev` and open the local address Vite prints. The
 
 Select **Stage** in Build. Use **+** by **Backdrops** to add an empty one, or right-click a thumbnail and choose **Duplicate** to start with a copy. Select a thumbnail to edit that backdrop with the usual tools. All backdrops have the same size and share sprites and scripts. In Code, use Looks to switch backdrops and Events to respond to a change.
 
-**Rotate or flip** changes the voxels in the current backdrop or costume in one undoable step. Pick an axis for a 90° turn or a mirror. Shift-click reverses a turn. A costume's dimensions and origin move with its cells. A backdrop turn needs equal dimensions on the other two axes. Sprites keep their positions and orientations.
-
 Right-click a thumbnail to save an individual file. Use **Open** or the import button beside **Scene**, **Costumes** or **Backdrops** to bring it into another project. Import adds an independent copy. Name collisions receive a numeric suffix. Saving an asset leaves unsaved project edits marked.
 
 | File | Includes | Import |
@@ -55,6 +53,20 @@ Right-click a thumbnail to save an individual file. Use **Open** or the import b
 | `.3dbackdrop` | Name and voxel box | Dimensions must match the stage |
 
 Sprite scripts keep references to other sprites and backdrops by name. Check menus marked **(missing)** after importing. The named assets can be added later.
+
+## Transforming costumes and backdrops
+
+Choose **Edit costume → Transform costume** or **Stage → Transform backdrop**. Drag to orbit and scroll to zoom in the live preview. The frame button shows the whole box. **Apply** commits all changes as one undoable edit. **Reset** clears the controls. **Cancel** or **Esc** restores the original.
+
+![Live preview of Fox translated four cells left with Extend selected](docs/transform.png)
+
+The controls take effect from top to bottom.
+
+1. **Rotate and flip** move the origin with the artwork. Pick X, Y or Z for a 90° turn or a mirror. Shift-click reverses a turn. Backdrop turns require equal dimensions on the other two axes.
+2. **Translate** moves the artwork relative to the origin by signed X, Y and Z amounts. For example, enter 2 for Y to lift one animation frame by two cells. **Keep size** blocks moves that would lose voxels. **Crop** discards cells outside the box. **Extend** adds only the space needed on the crossed faces.
+3. **Resize** adjusts each face independently. A positive number adds layers on that side. A negative number cuts layers away. **Fit to content** sets all six values to trim empty margins while keeping the origin inside. An empty costume fits into a single cell.
+
+Watch the size, origin and discarded voxel count before applying. Adding layers on a negative face increases the coordinates of both the artwork and the origin, preserving alignment. Each costume axis can span 1–64 cells. Resize and Extend are available only for costumes. All backdrops keep the stage dimensions and sprites stay in place.
 
 ## Model and file format
 

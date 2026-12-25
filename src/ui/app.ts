@@ -4,7 +4,8 @@ import { codeGuide, resizePanel } from './code/layout.ts'
 import { Editor } from '../model/editor.ts'
 import { example } from '../model/example.ts'
 import type { Asset } from '../model/assets.ts'
-import { allFiles, extensions, download, assetAt, assetMenu, editAsset, transformDialog } from './assets.ts'
+import { allFiles, extensions, download, assetAt, assetMenu, editAsset } from './assets.ts'
+import { transformDialog } from './transform.ts'
 import { decode, decodeAsset, fileLimit } from '../model/files.ts'
 import type { Mode } from '../model/camera.ts'
 import type { Vec } from '../model/geometry.ts'
@@ -248,11 +249,7 @@ export class App {
         nameDialog('New backdrop', 'Backdrop ' + (p.backdrops.length + 1), n => w.notify(e.addBackdrop(n)), 'Create')
         break
       case 'backdrop': e.switchBackdrop(index); break
-      case 'transform': transformDialog(e); break
-      case 'turn-box': case 'flip-box':
-        this.dialog.close()
-        w.notify(e.transform(cmd === 'turn-box' ? 'rotate' : 'flip', index, reverse))
-        break
+      case 'transform': transformDialog(e, w); break
       case 'save': this.save(); break
       case 'rename': nameDialog('Rename project', p.name, n => e.rename(p, n)); break
       case 'help': help(); break
@@ -297,6 +294,12 @@ export class App {
   }
 
   private keyboard(event: KeyboardEvent) {
+    const transform = document.querySelector<HTMLDialogElement>('#transform-panel')
+    if (transform) {
+      if (event.key === 'Escape') transform.close()
+      if ((event.ctrlKey || event.metaKey) && ['s', 'o'].includes(event.key.toLowerCase())) event.preventDefault()
+      return
+    }
     if (this.dialog.open || el('asset-menu').matches(':popover-open') || event.target instanceof HTMLInputElement || event.altKey) return
     const key = event.key.toLowerCase()
     const mod = event.ctrlKey || event.metaKey

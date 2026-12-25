@@ -8,8 +8,8 @@ import {
 import type { Backdrop, Costume, Project, Sprite } from './project.ts'
 import { copyCostume, copySprite, uniqueName, renameBackdrop } from './assets.ts'
 import type { Asset } from './assets.ts'
-import { canRotate, transformBox } from './transform.ts'
-import type { Transform } from './transform.ts'
+import { reorient } from './transform.ts'
+import type { Shape, Transform } from './transform.ts'
 import { previewChanges } from './changes.ts'
 
 interface Selection { sprite: Sprite | null, editing: boolean }
@@ -156,22 +156,35 @@ export class Editor {
     this.patch(p, { backdrops, activeBackdrop }, this.selection, p.stage.data.length)
   }
 
-  transform(action: Transform, axis: number, reverse = false) {
-    if (!Number.isInteger(axis) || axis < 0 || axis > 2) return 'Choose X, Y or Z.'
-    const s = this.sprite
+  get transformSource(): Shape {
+    return { box: this.box, origin: this.editing ? current(this.sprite!).origin : undefined, discarded: 0 }
+  }
+
+  validateTransform({ box, origin }: Shape) {
+    const p = this.project
     if (!this.editing) {
-      const b = this.project.backdrop
-      if (action === 'rotate' && !canRotate(b.box.size, axis)) return 'The perpendicular stage dimensions must match.'
-      const { box } = transformBox(b.box, action, axis, reverse)
-      this.patch(b, { box }, this.selection, box.data.length)
-    } else if (s) {
-      const c = current(s)
-      const { box, map } = transformBox(c.box, action, axis, reverse)
-      const origin = map(c.origin)
-      const costumes = s.costumes.map(item => item === c ? { ...c, box, origin } : item)
-      if (!fits({ ...s, costumes }, this.project.stage.size)) return outside
-      this.patch(c, { box, origin }, this.selection, box.data.length)
+      if (origin || !same(box.size, p.stage.size)) return 'Backdrops share the stage dimensions.'
+      return
     }
+    if (!origin || !inside(origin, box.size) || !validSize(box.size, MAX_COSTUME)) return 'Invalid costume size or origin.'
+    if (byteCount(p) - this.box.data.length + box.data.length > MAX_BYTES) return 'The project is at its voxel limit.'
+    const s = this.sprite!
+    const costumes = s.costumes.map(c => c === current(s) ? { ...c, box, origin } : c)
+    if (!fits({ ...s, costumes }, p.stage.size)) return outside
+  }
+
+  applyTransform(result: Shape) {
+    const error = this.validateTransform(result)
+    if (error) return error
+    const { box, origin } = result
+    const bytes = Math.max(this.box.data.length, box.data.length)
+    if (origin) this.patch(current(this.sprite!), { box, origin }, this.selection, bytes)
+    else this.patch(this.project.backdrop, { box }, this.selection, bytes)
+  }
+
+  transform(action: Transform, axis: number, reverse = false) {
+    const result = reorient(this.transformSource, action, axis, reverse)
+    return typeof result === 'string' ? result : this.applyTransform(result)
   }
 
   setVoxel(cell: Vec, id: number) {

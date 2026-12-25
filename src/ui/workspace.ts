@@ -9,6 +9,7 @@ import { defaultSlots } from '../model/palette.ts'
 import { Viewport } from '../view/viewport.ts'
 import { Guides } from '../view/guides.ts'
 import { connectInput } from '../view/input.ts'
+import type { Shape } from '../model/transform.ts'
 import type { Tool } from '../model/tools.ts'
 import { btn, dims, el, escapeText, hotbar, inspector, modes, previewCell, renderScene } from './layout.ts'
 import { icon } from './icons.ts'
@@ -20,6 +21,7 @@ export class Workspace {
   private box?: VoxelBox
   private stageCamera?: Camera
   private scriptCamera?: Camera
+  private transformCamera?: Camera
   private running?: Project
   private clicked?: (sprite?: Sprite) => void
   coding = false
@@ -38,15 +40,16 @@ export class Workspace {
 
   constructor(editor: Editor) {
     this.input = connectInput(el('view'), this.view, {
-      playing: () => !!this.scriptCamera,
+      playing: () => !!this.scriptCamera || !!this.transformCamera,
       coding: () => this.coding,
       box: () => this.running?.stage ?? this.editor.box,
       click: sprite => {
+        if (this.transformCamera) return
         if (this.clicked) this.clicked(sprite)
         else if (!this.running && sprite && this.beforeSelect?.() !== false) this.editor.select(sprite)
       },
       sprites: () => this.running?.sprites ?? (this.editor.editing ? [] : this.editor.project.sprites),
-      material: () => this.material, tool: () => this.tool,
+      material: () => this.material, tool: () => this.transformCamera ? 'build' : this.tool,
       pick: id => this.choose(id),
       put: (p, id) => this.notify(this.editor.setVoxel(p, id)),
       select: s => this.editor.select(s),
@@ -175,6 +178,35 @@ export class Workspace {
   }
 
   release() { this.input.release() }
+
+  startTransform() {
+    this.transformCamera = Object.assign(new Camera(), this.cam)
+    this.guides.target()
+    document.body.classList.add('transforming')
+    document.querySelector('header')!.inert = true
+  }
+
+  previewTransform({ box, origin }: Shape, frame: boolean) {
+    this.view.terrain.show(box)
+    this.guides.update(box, !!origin || this.grid, true, null, origin)
+    if (frame || this.cam.mode !== 'orbit') {
+      this.cam.aspect = el('view').clientWidth / Math.max(1, el('view').clientHeight)
+      this.cam.orbit(box, true, undefined, this.cam.mode === 'orbit')
+    } else if (!origin && box !== this.editor.box) this.cam.include(box.occupied())
+  }
+
+  endTransform(result?: Shape) {
+    document.body.classList.remove('transforming')
+    document.querySelector('header')!.inert = false
+    Object.assign(this.cam, this.transformCamera)
+    this.transformCamera = undefined
+    if (result) {
+      if (!result.origin) this.cam.include(result.box.occupied())
+      this.notify(this.editor.applyTransform(result))
+    }
+    this.view.terrain.show(this.editor.box)
+    this.drawGuides()
+  }
 
   startScript(preview: Project, click?: (sprite?: Sprite) => void) {
     this.running = preview

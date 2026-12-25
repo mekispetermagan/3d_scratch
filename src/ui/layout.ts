@@ -165,7 +165,7 @@ export function inspector(project: Project, sprite: Sprite | null, editing: bool
       <div class="outfits backdrops">${project.backdrops.map((b, i) => `<button class="outfit" data-action="backdrop:${i}" data-asset="backdrop:${i}"
         aria-pressed="${project.activeBackdrop === i}" title="${escapeText(b.name)} · Right-click for options">
         ${thumb(b.box)}<span>${escapeText(b.name)}</span></button>`).join('')}</div>
-      ${btn('transform', 'flip', 'Transform backdrop', 'Rotate or flip', 'wide')}
+      ${btn('transform', 'flip', 'Transform backdrop', 'Transform backdrop', 'wide')}
       <div class="heading"><h2>Materials</h2><button class="link" data-action="palette">View all ${icon('arrow')}</button></div>
       <h3>Textures</h3>
       <div class="samples">${Array.from({ length: 15 }, (_, i) => materialButton(i + 1, chosen)).join('')}</div>
@@ -189,7 +189,7 @@ export function inspector(project: Project, sprite: Sprite | null, editing: bool
       <strong class="name">${escapeText(c.name)}</strong><small>${dims(c.box.size)}</small>
       ${vectorInputs('Origin', 'origin', c.origin)}
       ${btn('tool:origin', 'origin', 'Set origin with a click', 'Pick origin', 'wide')}
-      ${btn('transform', 'flip', 'Transform costume', 'Rotate or flip', 'wide')}
+      ${btn('transform', 'flip', 'Transform costume', 'Transform costume', 'wide')}
     ` : `
       ${vectorInputs('Position', 'position', s.position)}
       <h3>Rotate 90°</h3>

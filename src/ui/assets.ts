@@ -1,8 +1,7 @@
 import type { Editor } from '../model/editor.ts'
 import type { Asset } from '../model/assets.ts'
 import { encode, encodeAsset } from '../model/files.ts'
-import { canRotate } from '../model/transform.ts'
-import { confirmDialog, modal, nameDialog } from './dialogs.ts'
+import { confirmDialog, nameDialog } from './dialogs.ts'
 import { btn, el, escapeText } from './layout.ts'
 
 export const extensions = { sprite: '.3dsprite', costume: '.3dcostume', backdrop: '.3dbackdrop' }
@@ -66,26 +65,6 @@ export function editAsset(action: string, editor: Editor, asset: Asset, notify: 
         case 'costume': notify(editor.deleteCostume(editor.sprite?.costumes.indexOf(asset.value))); break
         case 'backdrop': notify(editor.deleteBackdrop(editor.project.backdrops.indexOf(asset.value))); break
       }
-    })
-  }
-}
-
-export function transformDialog(editor: Editor) {
-  const { box, editing } = editor
-  const axes = ['X', 'Y', 'Z']
-  const d = modal(editing ? 'Transform costume' : 'Transform backdrop', `
-    <p>${editing ? 'The origin moves with the voxels.' : 'Only the current backdrop changes. Sprites stay in place.'}</p>
-    <h3>Rotate 90°</h3>
-    <div class="triple">${axes.map((axis, i) => btn('turn-box:' + i, 'rotate', 'Rotate around ' + axis, axis, 'xyz')).join('')}</div>
-    <p class="hint">Shift-click to reverse the rotation.</p>
-    <h3>Flip</h3>
-    <div class="triple">${axes.map((axis, i) => btn('flip-box:' + i, 'flip', 'Flip along ' + axis, axis, 'xyz')).join('')}</div>
-    ${!editing && axes.some((_, i) => !canRotate(box.size, i))
-      ? '<p class="hint">Backdrop rotation requires matching dimensions on the other two axes.</p>' : ''}
-  `)
-  if (!editing) {
-    d.querySelectorAll<HTMLButtonElement>('[data-action^="turn-box:"]').forEach((button, i) => {
-      button.disabled = !canRotate(box.size, i)
     })
   }
 }

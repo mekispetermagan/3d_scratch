@@ -111,6 +111,64 @@ async function downloaded(file) {
   assert.fail('Download missing ' + file)
 }
 
+async function testTransform() {
+  const clean = "!document.title.startsWith('•')"
+  const closed = "!document.querySelector('#transform-panel')"
+  const blocked = "document.querySelector('[data-action=apply-box]').disabled"
+  const status = "document.querySelector('#transform-status').innerText"
+  const size = "document.querySelector('#new-size').innerText"
+  const edit = (name, value) => evaluate(`(() => {
+    const field = document.querySelector('[name="${name}"]')
+    field.value = ${value}
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+
+  await press('select:0')
+  await press('edit')
+  await press('transform')
+  assert.ok(await evaluate(blocked))
+  await edit('move-0', -4)
+  assert.ok(await evaluate(blocked))
+  await press('boundary:crop')
+  assert.equal(await evaluate(status), '24 voxels will be discarded.')
+  await press('fit-box')
+  assert.ok(await evaluate(size + ".endsWith('9 × 11 × 11')"))
+  await key('Escape', 'Escape', 27)
+  await until(closed)
+  assert.ok(await evaluate(clean))
+
+  await press('transform')
+  await edit('low-1', -1)
+  assert.ok(await evaluate(blocked))
+  assert.match(await evaluate(status), /origin/)
+  await press('reset-box')
+  await press('boundary:extend')
+  await edit('move-0', -4)
+  await edit('high-1', 3)
+  assert.ok(await evaluate(size + ".endsWith('14 × 15 × 14')"))
+  assert.equal(await evaluate(status), 'All voxels kept')
+  assert.ok(await evaluate(clean))
+  await press('apply-box')
+  await until(closed)
+  await until("document.querySelector('#details small').innerText==='14 × 15 × 14'")
+  assert.equal(await evaluate("document.querySelector('[data-origin=\"0\"]').value"), '7')
+  await press('undo')
+  assert.ok(await evaluate(clean))
+  assert.equal(await evaluate("document.querySelector('#details small').innerText"), '13 × 12 × 14')
+  await press('back')
+  await press('stage')
+  await press('transform')
+  assert.ok(await evaluate("!document.querySelector('[data-action=\"boundary:extend\"], [data-action=fit-box]')"))
+  await edit('move-2', 128)
+  assert.ok(await evaluate(blocked))
+  await press('boundary:crop')
+  assert.match(await evaluate(status), /will be discarded/)
+  await press('cancel-box')
+  await until(closed)
+  assert.ok(await evaluate(clean))
+  console.log('Chrome passed: transform preview, fit, cropping, extension, controls, cancel and undo.')
+}
+
 async function testAssets() {
   const rows = "document.querySelectorAll('#scene .row').length"
   const outfits = "document.querySelectorAll('.outfit').length"
@@ -141,6 +199,8 @@ async function testAssets() {
   assert.equal(await evaluate("document.querySelector('#context').innerText"), 'Sit 2')
   await press('transform')
   await press('turn-box:1')
+  await press('apply-box')
+  await until("!document.querySelector('#transform-panel')")
   await until("document.querySelector('#details small').innerText==='14 × 12 × 13'")
   await press('undo')
   await until("document.querySelector('#details small').innerText==='13 × 12 × 14'")
@@ -164,6 +224,8 @@ async function testAssets() {
   await press('backdrop:0')
   await press('transform')
   await press('flip-box:0')
+  await press('apply-box')
+  await until("!document.querySelector('#transform-panel')")
   await press('undo')
   await press('save')
   const saved = resolve(temp, 'Pinebrook Island.3dscratch')
@@ -305,6 +367,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1380, height: 880, mobile: false, deviceScaleFactor: 1 })
   await send('Page.navigate', { url: server.resolvedUrls.local[0] })
   await until("document.querySelectorAll('#scene .row').length===4")
+  await testTransform()
   await testAssets()
   await testProgramming()
   await press('select:0')
