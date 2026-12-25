@@ -29,17 +29,31 @@ export function layout() {
       <div class="brand">${logo}<b>3D Scratch</b></div>
       <i></i>
       <button id="title" data-action="rename" title="Rename project"></button>
+      <div class="switch" aria-label="Workspace">
+        ${btn('build', 'cube', 'Build mode', 'Build')}${btn('code', 'code', 'Code mode', 'Code')}
+      </div>
       <div class="history">
         ${btn('undo', 'undo', 'Undo (Ctrl Z)')}${btn('redo', 'redo', 'Redo (Ctrl Shift Z)')}
       </div>
-      ${btn('scripts', 'play', 'Preview a TypeScript script', '<span>Scripts</span>', 'secondary')}
+      ${btn('scripts', 'play', 'Preview a TypeScript script', '<span>Macros</span>', 'secondary')}
       <i></i>
       ${btn('new', 'new', 'New project', '<span>New</span>')}
       ${btn('open', 'folder', 'Open project (Ctrl O)', '<span>Open</span>')}
       ${btn('save', 'save', 'Save project (Ctrl S)', 'Save', 'accent')}
+      <i></i>
+      <div class="run-buttons">
+        ${btn('flag', 'flag', 'Run project from the beginning')}${btn('stop', 'stop', 'Stop project')}
+      </div>
       <input type="file" id="file" accept=".3dscratch" hidden>
     </header>
     <main>
+      <section id="coding">
+        <div id="blocks"></div>
+        <div id="code-footer">${icon('code')}<strong id="coding-for"></strong>
+          <span>Drag blocks together · Run with the green flag</span>
+          ${btn('code-help','help','Coding guide','Guide')}</div>
+      </section>
+      <div id="divider" role="separator" aria-label="Resize code area" tabindex="0" aria-orientation="vertical"></div>
       <section id="workspace">
         <div id="view" tabindex="0" role="application" aria-label="Voxel editor. Drag to orbit, right click to place, left click to remove. Press F to fly, question mark for help."></div>
         <div class="top-left">
@@ -71,6 +85,7 @@ export function layout() {
         </div>
       </section>
       <aside>
+        <div id="properties"></div>
         <div id="scene"></div>
         <div id="details"></div>
       </aside>

@@ -1,3 +1,6 @@
+import { BlockPlayer } from './code/player.ts'
+import type { CodePanel } from './code/panel.ts'
+import { codeGuide, resizePanel } from './code/layout.ts'
 import { Editor } from '../model/editor.ts'
 import { example } from '../model/example.ts'
 import { decode, encode, fileLimit } from '../model/files.ts'
@@ -16,13 +19,28 @@ export class App {
   private editor = new Editor(example())
   private workspace = new Workspace(this.editor)
   private player = new ScriptPlayer()
+  private blocks = new BlockPlayer()
+  private panel?: CodePanel
   private dialog = el('modal') as HTMLDialogElement
   private file = el('file') as HTMLInputElement
 
   constructor() {
+    resizePanel()
+    this.workspace.onRefresh = () => {
+      if (!this.workspace.coding) return
+      if (this.editor.editing) {
+        this.workspace.coding = false
+        this.modeButtons()
+      } else this.panel?.sync(this.editor)
+    }
+    this.workspace.beforeSelect = () => !this.workspace.coding || !this.panel || this.panel.flush(true)
+    this.modeButtons()
+    document.addEventListener('fullscreenchange', () => {
+      if (!document.fullscreenElement && document.body.classList.contains('focus')) this.workspace.toggle('expand')
+    })
     this.file.onchange = () => this.load()
     window.addEventListener('beforeunload', event => {
-      if (this.editor.dirty) { event.preventDefault(); event.returnValue = true }
+      if (this.panel?.flush() === false || this.editor.dirty) { event.preventDefault(); event.returnValue = true }
     })
     document.addEventListener('click', e => {
       const target = e.target as HTMLElement
@@ -46,7 +64,49 @@ export class App {
         target.value = String(old[index])
       }
     })
-    document.addEventListener('keydown', e => this.keyboard(e))
+    document.addEventListener('keydown', e => this.keyboard(e), true)
+  }
+
+  private modeButtons() {
+    const coding = this.workspace.coding
+    document.body.classList.toggle('coding', coding)
+    for (const mode of ['build', 'code']) {
+      document.querySelector('[data-action=' + mode + ']')!.setAttribute('aria-pressed', String(coding === (mode === 'code')))
+    }
+  }
+
+  private async setMode(code: boolean) {
+    const w = this.workspace
+    w.stopPreview()
+    w.release()
+    if (this.editor.editing) this.editor.select(this.editor.sprite)
+    w.coding = code
+    this.modeButtons()
+    if (!code) return
+    try {
+      const { CodePanel } = await import('./code/panel.ts')
+      if (!w.coding) return
+      this.panel ??= new CodePanel(this.editor, msg => w.notify(msg), stack => {
+        if (!this.workspace.coding || this.blocks.active || this.player.running) return
+        w.release()
+        this.blocks.start(this.editor, w, stack)
+      })
+      this.panel.sync(this.editor)
+      w.properties()
+    } catch (error) {
+      console.error(error)
+      w.coding = false
+      this.modeButtons()
+      w.notify('Could not open Scratch Blocks.')
+    }
+  }
+
+  private expand() {
+    this.workspace.toggle('expand')
+    if (document.fullscreenElement) void document.exitFullscreen()
+    else if ((this.workspace.coding || this.blocks.active) && document.body.classList.contains('focus')) {
+      document.documentElement.requestFullscreen?.().catch(() => this.workspace.notify('Using the full browser window.'))
+    }
   }
 
   private replace(project: Project) {
@@ -75,7 +135,12 @@ export class App {
   private save() {
     const a = document.createElement('a')
     a.download = this.editor.project.name.replace(/[^\p{L}\p{N} _.-]/gu, '_') + '.3dscratch'
-    a.href = URL.createObjectURL(new Blob([encode(this.editor.project)], { type: 'application/octet-stream' }))
+    try {
+      a.href = URL.createObjectURL(new Blob([encode(this.editor.project)], { type: 'application/octet-stream' }))
+    } catch {
+      this.workspace.notify('Could not save. Check the project and script size limits.')
+      return
+    }
     a.click()
     window.setTimeout(() => URL.revokeObjectURL(a.href), 30000)
     this.editor.markSaved()
@@ -90,6 +155,17 @@ export class App {
     const e = this.editor
     const s = e.sprite
     const p = e.project
+    if (this.blocks.active) {
+      if (cmd === 'stop') this.blocks.stop(w)
+      if (cmd === 'expand') this.expand()
+      if (cmd === 'keep' || cmd === 'restore' || cmd === 'flag') this.blocks.finish(e, w, cmd === 'keep')
+      if (cmd !== 'flag') return
+    }
+    const capture = ['build', 'flag', 'save', 'stage', 'select', 'open', 'new'].includes(cmd)
+    if (w.coding && this.panel && !this.panel.flush(capture)) {
+      if (cmd === 'undo') this.panel.undoBlock()
+      return
+    }
     if (this.player.running) {
       if (cmd === 'keep' || cmd === 'restore') this.player.finish(e, w, cmd === 'keep')
       return
@@ -99,6 +175,13 @@ export class App {
       w.stopPreview()
     }
     switch (cmd) {
+      case 'code': case 'build': void this.setMode(cmd === 'code'); break
+      case 'code-help': codeGuide(); break
+      case 'flag':
+        w.release()
+        w.stopPreview()
+        this.blocks.start(e, w)
+        break
       case 'close': this.dialog.close(); break
       case 'undo': e.undo(); break
       case 'redo': e.redo(); break
@@ -116,7 +199,8 @@ export class App {
       case 'material': this.dialog.close(); w.choose(index); break
       case 'palette': library(w.material, w.slot); break
       case 'tool': w.setTool(arg as Tool); break
-      case 'grid': case 'bounds': case 'expand': w.toggle(cmd); break
+      case 'grid': case 'bounds': w.toggle(cmd); break
+      case 'expand': this.expand(); break
       case 'cameras': w.cameraMenu(el('cameras').hidden); break
       case 'mode': w.camera(arg as Mode | 'whole'); break
       case 'frame': w.camera('frame'); break
@@ -124,6 +208,7 @@ export class App {
       case 'select': e.select(p.sprites[index]); break
       case 'visible': e.toggle(p.sprites[index]); break
       case 'sprite':
+        if (w.coding) void this.setMode(false)
         createDialog('sprite', 'Sprite ' + (p.sprites.length + 1), (name, size) =>
           e.addSprite(name, size, spawnPoint(p.stage, w.cam.eye, w.cam.forward)))
         break
@@ -159,11 +244,12 @@ export class App {
     if (this.dialog.open || event.target instanceof HTMLInputElement || event.altKey) return
     const key = event.key.toLowerCase()
     const mod = event.ctrlKey || event.metaKey
-    if (this.player.running) {
+    if (this.player.running || this.blocks.active) {
       if (key === 'escape') this.command('restore')
       if (mod && key === 's') event.preventDefault()
       return
     }
+    if (this.workspace.coding && !mod && !['v', 'home', 'f', 'escape'].includes(key)) return
     const shortcuts: Record<string, string> = mod ? {
       z: event.shiftKey ? 'redo' : 'undo', y: 'redo', o: 'open', s: 'save',
     } : {
@@ -173,6 +259,7 @@ export class App {
     if (!mod && key === 'escape') this.workspace.cameraMenu(false)
     if (!mod && /^[1-9]$/.test(key)) shortcuts[key] = 'slot:' + (Number(key) - 1)
     if (Object.hasOwn(shortcuts, key)) {
+      if (this.workspace.coding) event.stopImmediatePropagation()
       event.preventDefault()
       if (!event.repeat || mod) this.command(shortcuts[key])
       return

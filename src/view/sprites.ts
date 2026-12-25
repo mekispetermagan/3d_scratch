@@ -74,8 +74,20 @@ export class Sprites {
     this.noa = noa
   }
 
-  private build(costume: Costume): Model {
+  private build(costume: Costume, shared?: Model): Model {
     const rendering = this.noa.rendering
+    // Clones share vertex/index buffers, while visibility and transforms
+    // belong to independent meshes registered with noa.
+    if (shared) {
+      const meshes = shared.meshes.map(source => {
+        const mesh = new Mesh('clone', rendering.scene)
+        source.geometry!.applyToMesh(mesh)
+        mesh.material = source.material
+        rendering.addMeshToScene(mesh, false)
+        return mesh
+      })
+      return { ...shared, meshes }
+    }
     const meshes: Mesh[] = []
     for (const [tex, geometry] of surfaces(costume)) {
       let material = this.materials.get(tex)
@@ -95,15 +107,22 @@ export class Sprites {
   }
 
   sync(sprites: Sprite[], hidden?: Sprite) {
+    const present = new Set(sprites)
+    const sources = new Map<Costume, Model>()
     for (const [s, m] of this.models) {
-      if (!sprites.includes(s) || m.costume !== current(s) || m.revision !== current(s).box.revision ||
+      if (!present.has(s) || m.costume !== current(s) || m.revision !== current(s).box.revision ||
         !same(m.origin, current(s).origin)) {
         for (const mesh of m.meshes) mesh.dispose()
         this.models.delete(s)
-      }
+      } else sources.set(m.costume, m)
     }
     for (const s of sprites) {
-      if (!this.models.has(s)) this.models.set(s, this.build(current(s)))
+      if (!this.models.has(s)) {
+        const costume = current(s)
+        const model = this.build(costume, sources.get(costume))
+        this.models.set(s, model)
+        sources.set(costume, model)
+      }
       const [a, b, c] = s.basis
       const rotation = Quaternion.FromRotationMatrix(Matrix.FromValues(...a, 0, ...b, 0, ...c, 0, 0, 0, 0, 1))
       for (const mesh of this.models.get(s)!.meshes) {

@@ -1,3 +1,4 @@
+import { foxScripts, beeScripts, islandScripts } from './script/island.ts'
 import { makeCostume, makeSprite, newProject } from './project.ts'
 import type { Project, VoxelBox } from './project.ts'
 import type { Vec } from './geometry.ts'
@@ -110,6 +111,7 @@ function cabin(stage: VoxelBox) {
 // A small handmade scene in a full-size, otherwise empty stage.
 export function example(): Project {
   const project = newProject('Pinebrook Island', [128, 128, 128], false)
+  project.scripts = structuredClone(islandScripts)
   const stage = project.stage
   let seed = 375
   const rand = () => (seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 4294967296
@@ -158,8 +160,10 @@ export function example(): Project {
     }
   }
   const pip = makeSprite('Fox', [60, 10, 51], fox(false))
+  pip.scripts = structuredClone(foxScripts)
   pip.costumes.push(fox(true))
   const buzz = makeSprite('Bee', [78, 20, 59], bee(true))
+  buzz.scripts = structuredClone(beeScripts)
   buzz.costumes.push(bee(false))
   project.sprites.push(pip, buzz, makeSprite('Mushroom', [51, 10, 55], mushroom()))
   return project

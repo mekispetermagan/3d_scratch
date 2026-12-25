@@ -82,6 +82,108 @@ async function press(action) {
   await click(...point)
 }
 
+async function key(code, key, windowsVirtualKeyCode) {
+  for (const type of ['keyDown', 'keyUp']) {
+    await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode })
+  }
+}
+
+async function point(selector, label = '') {
+  return evaluate(`(()=>{
+    const nodes=Array.from(document.querySelectorAll('${selector}'))
+    const r=nodes.find(node=>!'${label}' || node.textContent==='${label}').getBoundingClientRect()
+    return [r.left + r.width/2, r.top + r.height/2]
+  })()`)
+}
+
+async function testProgramming() {
+  const panel = '#blocks .blocklySvg .blocklyBlockCanvas'
+  const repeat = panel + ' .control_repeat .math_number text'
+  const displayed = `document.querySelector('${repeat}')?.textContent`
+  const detached = `document.querySelectorAll('${panel} > .voxel_step').length`
+  const clock = "document.querySelector('#clock')?.textContent"
+  await press('code')
+  await until("document.querySelector('#blocks .blocklyFlyout .event_whenstageclicked')")
+  await press('select:0')
+  await until(displayed + "==='5'")
+  assert.equal(await evaluate("document.title.startsWith('•')"), false)
+  await click(...await point(repeat))
+  await until("document.activeElement.classList.contains('blocklyHtmlInput')")
+  await send('Input.insertText', { text: '7' })
+  await key('Enter', 'Enter', 13)
+  await until("document.title.startsWith('•')")
+  await press('undo')
+  await until(displayed + "==='5'")
+  await press('redo')
+  await until(displayed + "==='7'")
+
+  // Drag from the real flyout into an empty part of the workspace.
+  const [x, y] = await point('#blocks .blocklyFlyout .voxel_step text', 'move')
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 })
+  for (let i = 1; i <= 8; i++) {
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + i * 62, y: y + i * 37, button: 'left', buttons: 1 })
+  }
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + 496, y: y + 296, button: 'left', clickCount: 1 })
+  await until(detached + '===1')
+  await wait(150)
+  await click(...await point(panel + ' > .voxel_step text', 'move'))
+  await until(clock + "?.startsWith('Frame')")
+  await until("document.querySelector('#properties').textContent.includes('Z 50')")
+  await press('restore')
+  await press('stage')
+  await until("document.querySelector('#blocks .blocklyFlyout .event_whenstageclicked')")
+  assert.equal(await evaluate("!!document.querySelector('#blocks .blocklyFlyout .voxel_step')"), false)
+  await press('select:1')
+  await until("document.querySelector('#blocks .blocklySvg .control_start_as_clone')")
+  await click(...await point(panel + ' .voxel_frame text'))
+  await until("document.querySelector('.valueReportBox')?.textContent==='0'")
+  await press('flag')
+  await until(clock + "?.startsWith('Frame')")
+  await key('Space', ' ', 32)
+  await until(clock + "?.includes('1 clone')")
+  await press('stop')
+  await until(clock + "?.startsWith('Stopped')")
+  await press('restore')
+  await press('select:0')
+  await until(displayed + "==='7'")
+  assert.equal(await evaluate(detached), 1)
+  await press('flag')
+  await key('KeyB', 'b', 66)
+  await until(`Number((${clock} || '').split(' ')[1]) >= 50`)
+  await press('keep')
+  await press('build')
+  await press('save')
+  const file = resolve(temp, 'Pinebrook Island.3dscratch')
+  for (let i = 0; i < 50; i++) {
+    if (await readFile(file).catch(() => null)) break
+    await wait(100)
+  }
+  const bytes = await readFile(file)
+  const length = bytes.readUInt32LE(5)
+  const meta = JSON.parse(bytes.toString('utf8', 9, 9 + length))
+  assert.equal(meta.sprites[0].scripts[0].blocks[1].body[0].args[0], 7)
+  assert.equal(meta.sprites[0].scripts.length, 3)
+  assert.equal(bytes[9 + length + (73 * 128 + 21) * 128 + 48], 4)
+  assert.equal(meta.sprites.length, 3)
+  await press('new')
+  await evaluate("document.querySelector('form').requestSubmit()")
+  await until("document.querySelectorAll('#scene .row').length===1")
+  const { root } = await send('DOM.getDocument')
+  const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: '#file' })
+  await send('DOM.setFileInputFiles', { nodeId, files: [file] })
+  await until("document.querySelectorAll('#scene .row').length===4")
+  await press('select:0')
+  await press('code')
+  await until(displayed + "==='7'")
+  assert.equal(await evaluate(detached), 1)
+  await press('build')
+  assert.equal(await evaluate("document.title.startsWith('•')"), false)
+  await press('new')
+  await press('example')
+  await rm(file)
+  console.log('Chrome passed: Code, drag, edit, undo/redo, events, clones, keep, restore and saved scripts.')
+}
+
 try {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
   sessionId = (await send('Target.attachToTarget', { targetId, flatten: true })).sessionId
@@ -90,6 +192,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1380, height: 880, mobile: false, deviceScaleFactor: 1 })
   await send('Page.navigate', { url: server.resolvedUrls.local[0] })
   await until("document.querySelectorAll('#scene .row').length===4")
+  await testProgramming()
   await press('select:0')
   await press('rotate:1')
   await press('wear:1')

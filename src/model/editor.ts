@@ -1,3 +1,4 @@
+import type { Program } from './script/program.ts'
 import { add, inside, quarterTurn, same, volume } from './geometry.ts'
 import type { Vec } from './geometry.ts'
 import {
@@ -65,6 +66,13 @@ export class Editor {
     while (total > MAX_BYTES && this.undoStack.length > 1) total -= this.undoStack.shift()!.bytes
     this.redoStack.length = 0
     this.run(command, true)
+  }
+
+  setScripts(target: Project | Sprite, scripts: Program) {
+    if ('costumes' in target ? !this.project.sprites.includes(target) : target !== this.project) return
+    const before = target.scripts
+    const bytes = 2 * (JSON.stringify(before ?? []).length + JSON.stringify(scripts).length)
+    this.change(forward => { target.scripts = forward ? scripts : before }, this.selection, undefined, bytes)
   }
 
   keepPreview(preview: Project) {

@@ -2,7 +2,7 @@
 
 Save your project before editing the source. Vite may reload the page when a TypeScript file changes.
 
-Add a generator to the array in [macros.ts](../src/model/script/macros.ts). Open **Scripts** on the stage to run it. Here is a staircase builder.
+Add a generator to the array in [macros.ts](../src/model/script/macros.ts). Open **Macros** on the stage to run it. Here is a staircase builder.
 
 ```ts
 {
@@ -22,7 +22,7 @@ Add a generator to the array in [macros.ts](../src/model/script/macros.ts). Open
 },
 ```
 
-A yield gives the browser a chance to draw the result and handle Restore. The number is a delay in seconds. Use finite loops or yield frequently. These are trusted, locally compiled TypeScript functions running on the main thread. A loop that never yields can freeze the tab. Project files cannot introduce scripts.
+A yield gives the browser a chance to draw the result and handle Restore. The number is a delay in seconds. Use finite loops or yield frequently. These are trusted, locally compiled TypeScript functions running on the main thread. A loop that never yields can freeze the tab. Project files may store visual block scripts. They cannot introduce TypeScript macros.
 
 ## Stage
 

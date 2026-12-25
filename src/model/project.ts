@@ -1,3 +1,4 @@
+import type { Program } from './script/program.ts'
 import { add, axes, clamp, identity, inside, rotate, sub, volume } from './geometry.ts'
 import type { Axes, Bounds, Vec } from './geometry.ts'
 
@@ -76,6 +77,7 @@ export class VoxelBox {
 
 export interface Costume { name: string, origin: Vec, box: VoxelBox }
 export interface Sprite {
+  scripts?: Program
   name: string
   position: Vec
   basis: Axes
@@ -84,6 +86,7 @@ export interface Sprite {
   visible: boolean
 }
 export interface Project {
+  scripts?: Program
   name: string
   stage: VoxelBox
   sprites: Sprite[]

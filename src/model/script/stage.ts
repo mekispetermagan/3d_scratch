@@ -1,3 +1,4 @@
+import { point, turnLocal, directionName, forward } from './orientation.ts'
 import { add, axes, dot, inside, quarterTurn, rotate, sub } from '../geometry.ts'
 import type { Vec } from '../geometry.ts'
 import { current, fits, spriteBounds, worldCell, VoxelBox } from '../project.ts'
@@ -34,6 +35,9 @@ export class Actor {
   get name() { return this.sprite.name }
   get position(): Vec { return [...this.sprite.position] }
   get costume() { return this.sprite.active }
+  get costumeName() { return current(this.sprite).name }
+  get direction() { return directionName(forward(this.sprite.basis)) }
+  get up() { return directionName(this.sprite.basis[1]) }
   get count() { return this.sprite.costumes.length }
   get visible() { return this.sprite.visible }
   get bounds() { return spriteBounds(this.sprite) }
@@ -52,8 +56,24 @@ export class Actor {
     return this.move(delta.map(v => v * distance) as Vec)
   }
 
+  nearby(direction: string): Vec {
+    if (!Object.hasOwn(directions, direction)) return this.position
+    return add(this.position, rotate(this.sprite.basis, directions[direction]))
+  }
+
+  point(direction: string, roof?: string) {
+    return this.orient(point(this.sprite.basis, direction, roof))
+  }
+
+  rotateLocal(action: 'yaw' | 'pitch' | 'roll', way: string) {
+    return this.orient(turnLocal(this.sprite.basis, action, way))
+  }
+
   turn(axis: Axis, sign: 1 | -1 = 1) {
-    const basis = quarterTurn(this.sprite.basis, 'xyz'.indexOf(axis), sign)
+    return this.orient(quarterTurn(this.sprite.basis, 'xyz'.indexOf(axis), sign))
+  }
+
+  private orient(basis: Sprite['basis']) {
     if (!fits({ ...this.sprite, basis }, this.stage.size)) return false
     this.sprite.basis = basis
     return true
@@ -104,7 +124,7 @@ export class Stage {
   readonly actors: readonly Actor[]
   readonly selected: Actor | undefined
   private box: VoxelBox
-  private dirty: Vec[] = []
+  private dirty: Vec[] | null = []
   private keys: ReadonlySet<string> = new Set()
 
   constructor(preview: Project, selected: number) {
@@ -119,7 +139,10 @@ export class Stage {
   read(p: Vec) { return inside(p, this.box.size) ? this.box.get(...p) : undefined }
   write(p: Vec, id: number) {
     if (!this.box.set(p, id)) return false
-    this.dirty.push([...p])
+    // Large stamps invalidate the full stage. Stop retaining individual
+    // coordinates once the consumer would refresh every chunk anyway.
+    if (this.dirty && this.dirty.length >= 2048) this.dirty = null
+    this.dirty?.push([...p])
     return true
   }
 
@@ -138,17 +161,21 @@ export interface Macro {
   run(stage: Stage): Generator<number, void>
 }
 
+export function copyForPlayback(original: Project): Project {
+  return {
+    name: original.name,
+    stage: new VoxelBox(original.stage.size, original.stage.data.slice()),
+    sprites: original.sprites.map(s => ({ ...s })),
+  }
+}
+
 export class Playback {
   readonly preview: Project
   readonly stage: Stage
   private iterator: Generator<number, void>
 
   constructor(macro: Macro, original: Project, selected: Sprite | null) {
-    this.preview = {
-      name: original.name,
-      stage: new VoxelBox(original.stage.size, original.stage.data.slice()),
-      sprites: original.sprites.map(s => ({ ...s })),
-    }
+    this.preview = copyForPlayback(original)
     const index = selected ? original.sprites.indexOf(selected) : 0
     this.stage = new Stage(this.preview, index)
     this.iterator = macro.run(this.stage)

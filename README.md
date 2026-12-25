@@ -1,6 +1,6 @@
 # 3D Scratch
 
-A desktop browser voxel workshop with a finite stage, programmable sprites and editable costumes. The sample project opens on Pinebrook Island. Everything runs locally. This version uses TypeScript macros. Scratch Blocks integration is still to come.
+A desktop browser voxel workshop with a finite stage, programmable sprites and editable costumes. The sample project opens on Pinebrook Island. Everything runs locally. Build visual programs with Scratch Blocks or use the included TypeScript macros.
 
 ![Pinebrook Island in the editor](docs/editor.png)
 
@@ -11,9 +11,10 @@ From the checkout, run `npm run dev` and open the local address Vite prints. The
 1. Drag the island to orbit. Scroll to zoom. Right-click a block face to build and left-click a block to remove it. Use **Ctrl Z** to undo.
 2. Select **Fox**. Use the arrows and Page Up / Down to move it. Try a turn, switch costumes, or press the small play button beside **Costumes**.
 3. Choose **Edit costume**. The box now contains only that costume. The red cell is its origin. Try a different material, place a block and press **Done**.
-4. Open **Scripts** and try **Rainbow arch**. **Restore** discards the preview. **Keep** makes the entire result one undoable edit.
-5. Press **F** to fly. Press **Esc** to release the mouse. **Home** returns to an external view of the selection or build.
-6. Select **Bee**, choose **Follow sprite** in the view menu and run **Pilot a sprite**. Steer with the arrow keys and change altitude with Page Up / Down. Press Esc to return to the original pose.
+4. Switch to **Code**. Choose **Fox** and try the green flag. Press **Space** for bee clones or **B** for a staircase. Stop with the red square and choose **Restore** to edit again. See [Programming in 3D Scratch](docs/blocks.md).
+5. Open **Macros** and try **Rainbow arch**. **Restore** discards the preview. **Keep** makes the entire result one undoable edit.
+6. In **Build**, press **F** to fly. Press **Esc** to release the mouse. **Home** returns to an external view of the selection or build.
+7. Select **Bee**, choose **Follow sprite** in the view menu and run **Pilot a sprite**. Steer with the arrow keys and change altitude with Page Up / Down. Press Esc to return to the original pose.
 
 ## Editor controls
 
@@ -43,23 +44,24 @@ From the checkout, run `npm run dev` and open the local address Vite prints. The
 - Each cell uses one byte. Zero means air. The shared versioned palette contains 15 procedural textures and 240 solid colors. A 128³ stage contributes exactly 2 MiB to the uncompressed file. Rendering uses additional memory, including noa's 16-bit chunk buffers.
 - Each sprite has an integer position and one of 24 axis-aligned orientations. The active costume's origin lands at the sprite position. A move, turn or costume switch must keep the origin and all occupied cells inside the stage. Empty margins can overhang. Sprites and scenery can overlap.
 - This build allows 64 sprites, 32 costumes per sprite and 32 MiB of raw voxel data per project. These are editor limits. Highly fragmented scenes can run out of graphics memory sooner. Edit history holds up to 256 actions and limits retained script deltas to 32 MiB, always allowing the latest action.
-- Files begin with `3DSC1`, then a little-endian 32-bit JSON header length, a UTF-8 header, stage bytes and costume bytes in sprite order. Z varies fastest, then Y, then X. The header records the dimensions, names, active costumes, origins, visibility and transforms. Camera, undo history, hotbar and executable code stay outside the file.
+- New files begin with `3DSC2`, then a little-endian 32-bit JSON header length, a UTF-8 header, stage bytes and costume bytes in sprite order. Z varies fastest, then Y, then X. The header records the dimensions, names, active costumes, origins, visibility and transforms. The header also stores validated block programs for the stage and each sprite. The reader accepts earlier `3DSC1` files. Camera, undo history, hotbar, runtime data and TypeScript macros stay outside the file.
 
 ## Architecture
 
 | Directory | Responsibility |
 | --- | --- |
 | [src/model](src/model) | Geometry, picking, camera math, editing rules, history and file codec. No DOM, noa or Babylon imports |
-| [src/model/script](src/model/script) | Script operations, deterministic playback and example macros |
+| [src/model/script](src/model/script) | Block vocabulary, validation, 30 Hz scheduler, actor operations and example scripts |
 | [src/view](src/view) | noa and Babylon integration, terrain chunks, sprite meshes, guides and browser input |
 | [src/ui](src/ui) | Scene and costume panels, dialogs, file handling, commands and playback timing |
+| [src/ui/code](src/ui/code) | Scratch Blocks adapter, palette, workspace and browser playback clock |
 | [tests](tests) | Node model tests, chunk tests and Chrome smoke test |
 
-The stage and costumes use the same voxel model and editing tools. The renderer loads occupied terrain and an air border. Independent sprite meshes move and rotate without writing into terrain. See [Writing a macro](docs/macros.md) for the programming interface.
+The stage and costumes use the same voxel model and editing tools. The renderer loads occupied terrain and an air border. Independent sprite meshes move and rotate without writing into terrain. The Scratch Blocks editor loads on demand. The 3D interpreter runs independently of the Scratch VM and uses its own project format. See [Writing a macro](docs/macros.md) for the programming interface.
 
 ## Verification
 
 - `npm test` compiles the pure model and chunk utilities with TypeScript, then runs the Node tests.
 - `npm run build` type-checks the application and creates a production build in `dist/`.
-- `npm run test:browser` builds the application, starts a loopback preview, runs a headless Chrome smoke test through a private debugging pipe and removes the temporary profile. It uses `google-chrome` by default. Set `CHROME_BIN` to a different Chrome executable if necessary.
+- `npm run test:browser` builds the application, starts a loopback preview, tests block editing, playback, cloning, persistence and voxel editing in headless Chrome through a private debugging pipe and removes the temporary profile. It uses `google-chrome` by default. Set `CHROME_BIN` to a different Chrome executable if necessary.
 - `npm run preview` serves an existing production build.

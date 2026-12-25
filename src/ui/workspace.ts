@@ -1,3 +1,4 @@
+import { directionName, forward } from '../model/script/orientation.ts'
 import { current } from '../model/project.ts'
 import type { Project, Sprite, VoxelBox } from '../model/project.ts'
 import type { Editor } from '../model/editor.ts'
@@ -19,6 +20,11 @@ export class Workspace {
   private box?: VoxelBox
   private stageCamera?: Camera
   private scriptCamera?: Camera
+  private running?: Project
+  private clicked?: (sprite?: Sprite) => void
+  coding = false
+  onRefresh?: () => void
+  beforeSelect?: () => boolean
   private input: ReturnType<typeof connectInput>
   private preview?: { timer: number, actor: Sprite }
   private toastTimer = 0
@@ -33,8 +39,13 @@ export class Workspace {
   constructor(editor: Editor) {
     this.input = connectInput(el('view'), this.view, {
       playing: () => !!this.scriptCamera,
-      box: () => this.editor.box,
-      sprites: () => this.editor.editing ? [] : this.editor.project.sprites,
+      coding: () => this.coding,
+      box: () => this.running?.stage ?? this.editor.box,
+      click: sprite => {
+        if (this.clicked) this.clicked(sprite)
+        else if (!this.running && sprite && this.beforeSelect?.() !== false) this.editor.select(sprite)
+      },
+      sprites: () => this.running?.sprites ?? (this.editor.editing ? [] : this.editor.project.sprites),
       material: () => this.material, tool: () => this.tool,
       pick: id => this.choose(id),
       put: (p, id) => this.notify(this.editor.setVoxel(p, id)),
@@ -164,7 +175,9 @@ export class Workspace {
 
   release() { this.input.release() }
 
-  startScript(preview: Project) {
+  startScript(preview: Project, click?: (sprite?: Sprite) => void) {
+    this.running = preview
+    this.clicked = click
     this.scriptCamera = Object.assign(new Camera(), this.cam)
     if (this.cam.subject && (this.cam.mode === 'first' || this.cam.mode === 'follow')) {
       const index = this.editor.project.sprites.indexOf(this.cam.subject)
@@ -174,24 +187,48 @@ export class Workspace {
     this.guides.target()
     this.guides.update(preview.stage, this.grid, this.bounds, null)
     document.body.classList.add('playing')
-    document.querySelectorAll<HTMLElement>('header,aside,.bottom').forEach(e => e.inert = true)
+    document.querySelectorAll<HTMLElement>('header,aside,.bottom,#coding').forEach(e =>
+      e.inert = !click || e.tagName !== 'HEADER')
+    if (click) {
+      document.querySelectorAll<HTMLElement>('header > :not(.run-buttons)').forEach(e => e.inert = true)
+      document.querySelector<HTMLButtonElement>('header [data-action=stop]')!.disabled = false
+    }
     el('view').focus()
   }
 
-  scriptFrame(preview: Project, changes: Vec[]) {
-    if (changes.length > 2048) this.view.terrain.show(preview.stage)
+  scriptFrame(preview: Project, changes: Vec[] | null) {
+    if (changes === null) this.view.terrain.show(preview.stage)
     else for (const cell of changes) this.view.terrain.update(cell)
     this.cam.track()
+    this.properties(preview)
     this.view.sprites.sync(preview.sprites, this.cam.mode === 'first' ? this.cam.subject : undefined)
   }
 
   endScript() {
     document.body.classList.remove('playing')
-    document.querySelectorAll<HTMLElement>('header,aside,.bottom').forEach(e => e.inert = false)
+    this.running = undefined
+    this.clicked = undefined
+    document.querySelectorAll<HTMLElement>('header,header > *,aside,.bottom,#coding').forEach(e => e.inert = false)
+    el('transport').replaceChildren()
+    const aspect = this.cam.aspect
     if (this.scriptCamera?.mode !== 'orbit') Object.assign(this.cam, this.scriptCamera)
+    this.cam.aspect = aspect
     this.scriptCamera = undefined
     this.view.terrain.show(this.editor.project.stage)
     this.refresh()
+  }
+
+  properties(project = this.editor.project) {
+    if (!this.coding) return
+    const index = this.editor.sprite ? this.editor.project.sprites.indexOf(this.editor.sprite) : -1
+    const sprite = project.sprites[index]
+    const info = sprite ? sprite.position.map((v, i) => 'XYZ'[i] + ' ' + v).concat([
+      'Facing ' + directionName(forward(sprite.basis)), 'Up ' + directionName(sprite.basis[1]),
+      'Costume ' + (sprite.active + 1),
+    ]) : [dims(project.stage.size), project.sprites.length + ' sprites']
+    const text = '<strong>' + escapeText(sprite?.name ?? 'Stage') + '</strong>' +
+      info.map(v => '<span>' + v + '</span>').join('')
+    if (el('properties').innerHTML !== text) el('properties').innerHTML = text
   }
 
   private displaySprites() {
@@ -244,7 +281,11 @@ export class Workspace {
     this.stopPreview()
     const { project, sprite, box, editing } = this.editor
     document.querySelector<HTMLButtonElement>('[data-action="scripts"]')!.disabled = editing
+    document.querySelector<HTMLButtonElement>('header [data-action=flag]')!.disabled = editing
+    document.querySelector<HTMLButtonElement>('header [data-action=stop]')!.disabled = !this.running
     this.refreshTitle()
+    this.properties()
+    this.onRefresh?.()
     clearTimeout(this.thumbTimer)
     if (box === this.box && cell) {
       this.view.terrain.update(cell)

@@ -6,6 +6,8 @@ import type { Tool } from '../model/tools.ts'
 
 export interface Actions {
   playing: () => boolean
+  coding: () => boolean
+  click: (sprite?: Sprite) => void
   box: () => VoxelBox
   sprites: () => Sprite[]
   tool: () => Tool
@@ -36,7 +38,13 @@ export function connectInput(host: HTMLElement, view: Viewport, a: Actions) {
   }
 
   function edit(button: number) {
-    if (a.playing()) return
+    if (a.playing() || a.coding()) {
+      if (button === 0) {
+        const target = hit()
+        a.click(target.kind === 'sprite' ? target.sprite : undefined)
+      }
+      return
+    }
     const gesture = button === 0 ? 'primary' : button === 1 ? 'sample' : 'secondary'
     const result = intent(hit(), a.tool(), gesture, a.material())
     switch (result.kind) {
@@ -105,7 +113,7 @@ export function connectInput(host: HTMLElement, view: Viewport, a: Actions) {
   }, { passive: false })
   window.addEventListener('blur', () => { keys.clear(); drag = null; mouse = null })
   window.addEventListener('keydown', e => {
-    if (a.playing() || document.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey ||
+    if (a.playing() || (a.coding() && !locked()) || document.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey ||
       e.target instanceof HTMLInputElement || cam.mode !== 'fly') return
     if (['KeyW', 'KeyS', 'KeyA', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight'].includes(e.code)) {
       e.preventDefault()
