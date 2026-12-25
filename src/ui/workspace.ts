@@ -72,6 +72,7 @@ export class Workspace {
     this.stopPreview()
     this.input.release()
     this.editor = editor
+    this.box = undefined
     this.stageCamera = undefined
     editor.onChange = p => this.refresh(p)
     this.refresh()
@@ -225,9 +226,9 @@ export class Workspace {
     const info = sprite ? sprite.position.map((v, i) => 'XYZ'[i] + ' ' + v).concat([
       'Facing ' + directionName(forward(sprite.basis)), 'Up ' + directionName(sprite.basis[1]),
       'Costume ' + (sprite.active + 1),
-    ]) : [dims(project.stage.size), project.sprites.length + ' sprites']
+    ]) : [project.backdrop.name, dims(project.stage.size), project.sprites.length + ' sprites']
     const text = '<strong>' + escapeText(sprite?.name ?? 'Stage') + '</strong>' +
-      info.map(v => '<span>' + v + '</span>').join('')
+      info.map(v => '<span>' + escapeText(v) + '</span>').join('')
     if (el('properties').innerHTML !== text) el('properties').innerHTML = text
   }
 
@@ -238,7 +239,7 @@ export class Workspace {
   }
 
   private details() {
-    inspector(this.editor.sprite, this.editor.editing, this.material, !!this.preview)
+    inspector(this.editor.project, this.editor.sprite, this.editor.editing, this.material, !!this.preview)
   }
 
   stopPreview() {
@@ -293,17 +294,18 @@ export class Workspace {
       return
     }
     const changed = box !== this.box
+    const switchingBackdrop = changed && !!this.box && !editing && !this.stageCamera
     if (!changed) this.view.terrain.show(box)
     if (changed) {
       this.input.release()
-      if (editing && this.box === project.stage) this.stageCamera = Object.assign(new Camera(), this.cam)
+      if (editing && this.box && !this.stageCamera) this.stageCamera = Object.assign(new Camera(), this.cam)
       this.view.terrain.show(box)
       if (!editing && this.stageCamera) {
         const aspect = this.cam.aspect
         Object.assign(this.cam, this.stageCamera)
         this.cam.aspect = aspect
         this.stageCamera = undefined
-      } else this.cam.orbit(box, editing && !!box.occupied())
+      } else if (!switchingBackdrop) this.cam.orbit(box, editing && !!box.occupied())
       this.box = box
       this.grid = editing || !box.occupied()
       this.bounds = editing
@@ -318,7 +320,7 @@ export class Workspace {
     this.cameraControls()
     renderScene(project, sprite, editing)
     this.details()
-    this.setTool(changed ? 'build' : this.tool)
+    this.setTool(changed && !switchingBackdrop ? 'build' : this.tool)
     el('context').hidden = !editing
     if (editing) el('context').innerHTML = btn('back', 'back', 'Return to stage', escapeText(current(sprite!).name))
   }

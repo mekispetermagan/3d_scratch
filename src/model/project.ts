@@ -4,6 +4,7 @@ import type { Axes, Bounds, Vec } from './geometry.ts'
 
 export const MAX_STAGE = 256
 export const MAX_COSTUME = 64
+export const MAX_BACKDROPS = 64
 export const MAX_SPRITES = 64
 export const MAX_COSTUMES = 32
 export const MAX_BYTES = 32 * 1024 * 1024
@@ -48,6 +49,30 @@ export class VoxelBox {
     return true
   }
 
+  // Inclusive, order-independent corners. Intersect with the box instead of
+  // clamping both endpoints, which would paint a face on a complete miss.
+  fill(a: Vec, b: Vec, id: number) {
+    if (!Number.isInteger(id) || id < 0 || id > 255 || !a.every(Number.isInteger) || !b.every(Number.isInteger)) return 0
+    const lo = axes.map(i => Math.max(0, Math.min(a[i], b[i])))
+    const hi = axes.map(i => Math.min(this.size[i] - 1, Math.max(a[i], b[i])))
+    if (axes.some(i => hi[i] < lo[i])) return 0
+    const depth = hi[2] - lo[2] + 1
+    for (let x = lo[0]; x <= hi[0]; x++) for (let y = lo[1]; y <= hi[1]; y++) {
+      const start = this.index(x, y, lo[2])
+      this.data.fill(id, start, start + depth)
+    }
+    this.bounds = undefined
+    this.revision++
+    return (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * depth
+  }
+
+  replaceData(data: Uint8Array) {
+    if (data.length !== this.data.length) throw new Error('Voxel size mismatch')
+    this.data.set(data)
+    this.bounds = undefined
+    this.revision++
+  }
+
   // Apply a validated history delta without holding the entire preview alive.
   applyDelta(indices: Uint32Array, values: Uint8Array) {
     if (!indices.length) return
@@ -85,11 +110,24 @@ export interface Sprite {
   active: number
   visible: boolean
 }
-export interface Project {
+export interface Backdrop { name: string, box: VoxelBox }
+
+export class Project {
   scripts?: Program
   name: string
-  stage: VoxelBox
+  backdrops: Backdrop[]
+  activeBackdrop: number
   sprites: Sprite[]
+
+  constructor(name: string, backdrops: Backdrop[], sprites: Sprite[] = [], active = 0) {
+    this.name = name
+    this.backdrops = backdrops
+    this.activeBackdrop = active
+    this.sprites = sprites
+  }
+
+  get backdrop() { return this.backdrops[this.activeBackdrop] }
+  get stage() { return this.backdrop.box }
 }
 
 export function makeCostume(name: string, size: Vec): Costume {
@@ -130,7 +168,7 @@ export function fittedPosition(s: Sprite, size: Vec): Vec | null {
 }
 
 export function byteCount(p: Project) {
-  return p.stage.data.length + p.sprites.reduce((total, s) =>
+  return p.backdrops.reduce((n, b) => n + b.box.data.length, 0) + p.sprites.reduce((total, s) =>
     total + s.costumes.reduce((n, c) => n + c.box.data.length, 0), 0)
 }
 
@@ -139,5 +177,5 @@ export function newProject(name: string, size: Vec, floor: boolean): Project {
   if (floor) {
     for (let x = 0; x < size[0]; x++) for (let z = 0; z < size[2]; z++) stage.set([x, 0, z], 1)
   }
-  return { name, stage, sprites: [] }
+  return new Project(name, [{ name: 'Backdrop 1', box: stage }])
 }

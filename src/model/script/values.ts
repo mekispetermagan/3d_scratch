@@ -78,6 +78,7 @@ function report(block: Block, values: Value[], env: Environment, self: Subject, 
     case 'vector': return a
     case 'costume': return actor ? actor.costume + 1 : 0
     case 'costumeName': return actor?.costumeName ?? ''
+    case 'backdropInfo': return a === 'name' ? stage.backdropName : stage.backdropNumber
     case 'frame': return env.frame
     case 'timer': return Math.max(0, env.frame - env.timerStart) / FPS
     case 'cloneId': return self.cloneId

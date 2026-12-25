@@ -5,6 +5,7 @@ export type Value = string | number | boolean
 export type Input = Value | Block
 export interface Block {
   op: Op
+  fast?: boolean
   args?: Input[]
   // Previous literal values behind connected reporters, for later detaching.
   defaults?: Record<number, Value>
@@ -46,6 +47,10 @@ export function readProgram(raw: unknown): Program {
     const { slots } = vocabulary[op]
     check((!slots.length && b.args === undefined) || (Array.isArray(b.args) && b.args.length === slots.length))
     const out: Block = { op }
+    if (b.fast !== undefined) {
+      check(op === 'define' && typeof b.fast === 'boolean')
+      if (b.fast) out.fast = true
+    }
     if (slots.length) out.args = slots.map((slot, i) => {
       const arg = b.args![i]
       if (typeof slot === 'object' && !('menu' in slot)) {

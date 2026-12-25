@@ -8,10 +8,10 @@ export function modal(title: string, html: string) {
   return d
 }
 
-export function nameDialog(title: string, previous: string, apply: (value: string) => void) {
+export function nameDialog(title: string, previous: string, apply: (value: string) => void, submit = 'Rename') {
   const d = modal(title, `<form>
     <label>Name<input name="name" maxlength="48" value="${escapeText(previous)}" required pattern=".*\\S.*"></label>
-    <button class="accent">Rename</button></form>`)
+    <button class="accent">${submit}</button></form>`)
   d.querySelector('input')!.select()
   d.querySelector('form')!.onsubmit = e => {
     e.preventDefault()
@@ -71,6 +71,7 @@ export function help() {
     ['F', 'Switch between free flight and orbit'], ['W A S D', 'Fly in the viewing direction'],
     ['Space / Shift', 'Ascend / descend'], ['Esc', 'Release the mouse in flight'],
     ['Right click', 'Place on a face or the floor'], ['Left click', 'Remove a block or select a sprite'],
+    ['Right-click a thumbnail', 'Duplicate, rename, save or delete'],
     ['Middle click', 'Pick a material'], ['B / P / I / H', 'Build, paint, pick, pan'],
     ['1–9 / E', 'Select a slot / open materials'], ['Scroll in flight', 'Change the active slot'],
     ['Arrow keys', 'Move the selected sprite along X and Z'], ['Page Up / Page Down', 'Move the sprite along Y'],

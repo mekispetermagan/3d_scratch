@@ -3,8 +3,8 @@ import type { Editor } from '../../model/editor.ts'
 import type { Project, Sprite } from '../../model/project.ts'
 import { Runtime } from '../../model/script/runtime.ts'
 import type { Program, Stack } from '../../model/script/program.ts'
-import { capture, clickedStack, toolbox, workspaceState } from './adapter.ts'
-import { theme, registerSpriteMenus } from './blocks.ts'
+import { capture, clickedStack, menuReferences, toolbox, workspaceState } from './adapter.ts'
+import { theme, registerMenus } from './blocks.ts'
 import { el } from '../layout.ts'
 
 export class CodePanel {
@@ -14,6 +14,8 @@ export class CodePanel {
   private editor?: Editor
   private sprite: boolean
   private names: string[]
+  private backdrops: string[]
+  private links = menuReferences()
   private scroll = new WeakMap<Project | Sprite, [number, number]>()
   private pending = 0
   private notify: (message: string) => void
@@ -22,11 +24,12 @@ export class CodePanel {
     this.notify = notify
     this.sprite = !!editor.sprite
     this.names = editor.project.sprites.map(s => s.name)
-    registerSpriteMenus(() => this.names, () => this.sprite)
+    this.backdrops = editor.project.backdrops.map(b => b.name)
+    registerMenus(() => this.names, () => this.sprite, () => this.backdrops, () => this.links)
     const host = el('blocks')
     this.ws = Scratch.inject(host, {
       media: import.meta.env.DEV ? '/node_modules/scratch-blocks/media/' : '/blocks/',
-      toolbox: toolbox(this.sprite, this.names[0]), theme, sounds: false, comments: false, collapse: false,
+      toolbox: toolbox(this.sprite, this.names[0], this.backdrops[0]), theme, sounds: false, comments: false, collapse: false,
       trashcan: false, maxBlocks: 3000,
       grid: { spacing: 32, length: 2, colour: '#c4ccda', snap: false },
       zoom: { controls: true, wheel: true, startScale: .7, minScale: .3, maxScale: 1.4, scaleSpeed: 1.15 },
@@ -60,19 +63,23 @@ export class CodePanel {
     const target = editor.sprite ?? editor.project
     el('coding-for').textContent = editor.sprite?.name ?? 'Stage'
     const names = editor.project.sprites.map(s => s.name)
-    const update = this.sprite !== !!editor.sprite || names.length !== this.names.length ||
+    const backdrops = editor.project.backdrops.map(b => b.name)
+    const update = backdrops.length !== this.backdrops.length || backdrops.some((n, i) => n !== this.backdrops[i]) ||
+      this.sprite !== !!editor.sprite || names.length !== this.names.length ||
       names.some((n, i) => n !== this.names[i])
     if (!update && target === this.target && target.scripts === this.program) return
     if (this.target) this.scroll.set(this.target, [this.ws.scrollX, this.ws.scrollY])
     this.editor = editor
     this.target = target
     this.program = target.scripts
+    this.links = menuReferences(this.program)
     Scratch.Events.disable()
     try {
       if (update) {
         this.names = names
+        this.backdrops = backdrops
         this.sprite = !!editor.sprite
-        this.ws.updateToolbox(toolbox(this.sprite, names[0]))
+        this.ws.updateToolbox(toolbox(this.sprite, names[0], backdrops[0]))
         // Scratch's continuous toolbox intentionally ignores refreshSelection.
         const palette = this.ws.getToolbox() as Scratch.IToolbox & { forceRerender(): void }
         palette.forceRerender()

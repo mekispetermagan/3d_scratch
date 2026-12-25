@@ -2,7 +2,7 @@
 // profile and a private DevTools pipe. No network debugging endpoint is opened.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { preview } from 'vite'
@@ -96,6 +96,125 @@ async function point(selector, label = '') {
   })()`)
 }
 
+async function importFile(file) {
+  const { root } = await send('DOM.getDocument')
+  const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: '#file' })
+  await send('DOM.setFileInputFiles', { nodeId, files: [file] })
+}
+
+async function downloaded(file) {
+  for (let i = 0; i < 50; i++) {
+    const bytes = await readFile(file).catch(() => null)
+    if (bytes) return bytes
+    await wait(100)
+  }
+  assert.fail('Download missing ' + file)
+}
+
+async function testAssets() {
+  const rows = "document.querySelectorAll('#scene .row').length"
+  const outfits = "document.querySelectorAll('.outfit').length"
+  const menu = "document.querySelector('#asset-menu').matches(':popover-open')"
+  const context = async action => {
+    await click(...await point('[data-action="' + action + '"]'), 'right')
+    await until(menu)
+  }
+  await context('select:0')
+  await press('asset-duplicate')
+  await until(rows + '===5')
+  assert.equal(await evaluate("document.querySelector('.row.active strong').textContent"), 'Fox copy')
+  await context('select:0')
+  await press('asset-save')
+  const sprite = resolve(temp, 'Fox.3dsprite')
+  await downloaded(sprite)
+  assert.ok(await evaluate("document.title.startsWith('•')"))
+  await press('undo')
+  await importFile(sprite)
+  await until(rows + '===5')
+  assert.equal(await evaluate("document.querySelector('.row.active strong').textContent"), 'Fox 2')
+  await context('wear:1')
+  await press('asset-save')
+  const costume = resolve(temp, 'Sit.3dcostume')
+  await downloaded(costume)
+  await importFile(costume)
+  await until(outfits + '===3')
+  assert.equal(await evaluate("document.querySelector('#context').innerText"), 'Sit 2')
+  await press('transform')
+  await press('turn-box:1')
+  await until("document.querySelector('#details small').innerText==='14 × 12 × 13'")
+  await press('undo')
+  await until("document.querySelector('#details small').innerText==='13 × 12 × 14'")
+  await press('undo')
+  await press('undo')
+  await press('stage')
+  await press('new-backdrop')
+  await evaluate("document.querySelector('form').requestSubmit()")
+  await until(outfits + '===2')
+  await press('manage:backdrop')
+  await press('asset-rename')
+  await evaluate("document.querySelector('input[name=name]').value='Night';document.querySelector('form').requestSubmit()")
+  await until("document.querySelector('.outfit[aria-pressed=true]').innerText==='Night'")
+  await press('manage:backdrop')
+  await press('asset-save')
+  const backdrop = resolve(temp, 'Night.3dbackdrop')
+  await downloaded(backdrop)
+  await importFile(backdrop)
+  await until(outfits + '===3')
+  await press('undo')
+  await press('backdrop:0')
+  await press('transform')
+  await press('flip-box:0')
+  await press('undo')
+  await press('save')
+  const saved = resolve(temp, 'Pinebrook Island.3dscratch')
+  const bytes = await downloaded(saved)
+  const offset = 9 + bytes.readUInt32LE(5)
+  const meta = JSON.parse(bytes.toString('utf8', 9, offset))
+  assert.equal(meta.activeBackdrop, 0)
+  assert.equal(meta.backdrops[1].name, 'Night')
+  assert.equal(meta.sprites.length, 3)
+
+  // Exercise the real Scratch fields and palette with an imported program.
+  meta.name = 'Block test'
+  meta.scripts = [
+    { x: 30, y: 40, blocks: [{ op: 'define', args: ['build'] },
+      { op: 'fill', args: [62, 10, 52, 65, 12, 55, '4'] }] },
+    { x: 30, y: 340, blocks: [{ op: 'flag' }, { op: 'backdrop', args: ['Night'] }] },
+    { x: 30, y: 530, blocks: [{ op: 'onBackdrop', args: ['Night'] }, { op: 'call', args: ['build', '1', '0'] }] },
+    { x: 30, y: 720, blocks: [{ op: 'backdrop', args: ['Elsewhere'] }] },
+  ]
+  const head = Buffer.from(JSON.stringify(meta))
+  bytes.writeUInt32LE(head.length, 5)
+  await writeFile(saved, Buffer.concat([bytes.subarray(0, 9), head, bytes.subarray(offset)]))
+  await importFile(saved)
+  await until("document.title.startsWith('Block test')")
+  await press('code')
+  const canvas = '#blocks .blocklySvg .blocklyBlockCanvas'
+  const checkbox = canvas + ' .voxel_define .blocklyCheckboxField'
+  await until("!!document.querySelector('" + checkbox + "')")
+  await click(...await point(checkbox))
+  await until("document.title.startsWith('•')")
+  assert.equal(await evaluate("document.body.classList.contains('playing')"), false)
+  await press('flag')
+  await until("document.querySelector('#properties').innerText.includes('Night')")
+  await until("Number(document.querySelector('#clock').innerText.split(' ')[1])>=2")
+  await press('keep')
+  await press('build')
+  await press('save')
+  const updated = await downloaded(resolve(temp, 'Block test.3dscratch'))
+  const start = 9 + updated.readUInt32LE(5)
+  const kept = JSON.parse(updated.toString('utf8', 9, start))
+  assert.equal(kept.scripts[0].blocks[0].fast, true)
+  assert.deepEqual(kept.scripts[0].blocks[1], meta.scripts[0].blocks[1])
+  assert.equal(kept.scripts[3].blocks[0].args[0], 'Elsewhere')
+  assert.equal(kept.activeBackdrop, 1)
+  assert.equal(updated[start + 128 ** 3 + (65 * 128 + 12) * 128 + 55], 4)
+  await press('new')
+  await press('example')
+  await rm(saved)
+  console.log('Chrome passed: asset menus, downloads, imports, transforms, fast procedures, fill and backdrops.')
+}
+
 async function testProgramming() {
   const panel = '#blocks .blocklySvg .blocklyBlockCanvas'
   const repeat = panel + ' .control_repeat .math_number text'
@@ -154,11 +273,7 @@ async function testProgramming() {
   await press('build')
   await press('save')
   const file = resolve(temp, 'Pinebrook Island.3dscratch')
-  for (let i = 0; i < 50; i++) {
-    if (await readFile(file).catch(() => null)) break
-    await wait(100)
-  }
-  const bytes = await readFile(file)
+  const bytes = await downloaded(file)
   const length = bytes.readUInt32LE(5)
   const meta = JSON.parse(bytes.toString('utf8', 9, 9 + length))
   assert.equal(meta.sprites[0].scripts[0].blocks[1].body[0].args[0], 7)
@@ -168,9 +283,7 @@ async function testProgramming() {
   await press('new')
   await evaluate("document.querySelector('form').requestSubmit()")
   await until("document.querySelectorAll('#scene .row').length===1")
-  const { root } = await send('DOM.getDocument')
-  const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: '#file' })
-  await send('DOM.setFileInputFiles', { nodeId, files: [file] })
+  await importFile(file)
   await until("document.querySelectorAll('#scene .row').length===4")
   await press('select:0')
   await press('code')
@@ -192,6 +305,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1380, height: 880, mobile: false, deviceScaleFactor: 1 })
   await send('Page.navigate', { url: server.resolvedUrls.local[0] })
   await until("document.querySelectorAll('#scene .row').length===4")
+  await testAssets()
   await testProgramming()
   await press('select:0')
   await press('rotate:1')
@@ -219,11 +333,7 @@ try {
   await press('redo')
   await press('save')
   const file = resolve(temp, 'Pinebrook Island.3dscratch')
-  for (let i = 0; i < 50; i++) {
-    if (await readFile(file).catch(() => null)) break
-    await wait(100)
-  }
-  const bytes = await readFile(file)
+  const bytes = await downloaded(file)
   const meta = JSON.parse(bytes.toString('utf8', 9, 9 + bytes.readUInt32LE(5)))
   assert.equal(meta.sprites.length, 4)
   assert.equal(meta.sprites[0].active, 1)
@@ -231,9 +341,7 @@ try {
   await press('new')
   await evaluate("document.querySelector('form').requestSubmit()")
   await until("document.querySelectorAll('#scene .row').length===1")
-  const { root } = await send('DOM.getDocument')
-  const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: '#file' })
-  await send('DOM.setFileInputFiles', { nodeId, files: [file] })
+  await importFile(file)
   await until("document.querySelectorAll('#scene .row').length===5")
   await press('select:1')
   await press('cameras')

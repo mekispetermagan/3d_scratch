@@ -3,7 +3,9 @@ import type { CodePanel } from './code/panel.ts'
 import { codeGuide, resizePanel } from './code/layout.ts'
 import { Editor } from '../model/editor.ts'
 import { example } from '../model/example.ts'
-import { decode, encode, fileLimit } from '../model/files.ts'
+import type { Asset } from '../model/assets.ts'
+import { allFiles, extensions, download, assetAt, assetMenu, editAsset, transformDialog } from './assets.ts'
+import { decode, decodeAsset, fileLimit } from '../model/files.ts'
 import type { Mode } from '../model/camera.ts'
 import type { Vec } from '../model/geometry.ts'
 import { current, newProject } from '../model/project.ts'
@@ -24,6 +26,8 @@ export class App {
   private dialog = el('modal') as HTMLDialogElement
   private file = el('file') as HTMLInputElement
 
+  private contextAsset?: Asset
+
   constructor() {
     resizePanel()
     this.workspace.onRefresh = () => {
@@ -38,6 +42,18 @@ export class App {
     document.addEventListener('fullscreenchange', () => {
       if (!document.fullscreenElement && document.body.classList.contains('focus')) this.workspace.toggle('expand')
     })
+    document.addEventListener('contextmenu', event => {
+      const node = (event.target as Element).closest<HTMLElement>('[data-asset]')
+      if (!node || this.blocks.active || this.player.running || this.dialog.open) return
+      event.preventDefault()
+      if (this.workspace.coding && this.panel && !this.panel.flush(true)) return
+      const [kind, index] = node.dataset.asset!.split(':')
+      this.openMenu(assetAt(this.editor, kind, Number(index)), event.clientX, event.clientY)
+    })
+    el('asset-menu').addEventListener('toggle', () => {
+      if (!el('asset-menu').matches(':popover-open')) this.contextAsset = undefined
+    })
+    this.file.accept = allFiles
     this.file.onchange = () => this.load()
     window.addEventListener('beforeunload', event => {
       if (this.panel?.flush() === false || this.editor.dirty) { event.preventDefault(); event.returnValue = true }
@@ -119,33 +135,48 @@ export class App {
     else confirmDialog('Discard changes?', 'The current project has unsaved changes.', 'Discard', next)
   }
 
+  private openMenu(asset: Asset | undefined, x: number, y: number) {
+    if (!asset) return
+    this.workspace.release()
+    this.workspace.stopPreview()
+    this.contextAsset = asset
+    assetMenu(this.editor, asset, x, y)
+  }
+
   private async load() {
     const file = this.file.files?.[0]
+    const accept = this.file.accept
+    const editor = this.editor
     this.file.value = ''
     if (!file) return
     try {
       if (file.size > fileLimit) throw new Error()
-      const project = decode(await file.arrayBuffer())
-      this.confirmReplace(() => this.replace(project))
+      const data = await file.arrayBuffer()
+      if (editor !== this.editor || this.blocks.active || this.player.running) return
+      if (accept === allFiles && file.name.toLowerCase().endsWith('.3dscratch')) {
+        const project = decode(data)
+        this.confirmReplace(() => this.replace(project))
+      } else {
+        const asset = decodeAsset(data)
+        if (accept !== allFiles && extensions[asset.kind] !== accept) throw new Error()
+        this.workspace.notify(editor.importAsset(asset))
+      }
     } catch {
-      this.workspace.notify('Could not open this file. Choose a valid .3dscratch project.')
+      this.workspace.notify('Could not open this file. Choose a valid ' + (accept === allFiles ? '3D Scratch project or asset.' : accept + ' file.'))
     }
   }
 
-  private save() {
-    const a = document.createElement('a')
-    a.download = this.editor.project.name.replace(/[^\p{L}\p{N} _.-]/gu, '_') + '.3dscratch'
+  private save(asset?: Asset) {
     try {
-      a.href = URL.createObjectURL(new Blob([encode(this.editor.project)], { type: 'application/octet-stream' }))
+      const filename = download(this.editor, asset)
+      if (!asset) {
+        this.editor.markSaved()
+        this.workspace.refreshTitle()
+      }
+      this.workspace.notify('Download started · ' + filename)
     } catch {
       this.workspace.notify('Could not save. Check the project and script size limits.')
-      return
     }
-    a.click()
-    window.setTimeout(() => URL.revokeObjectURL(a.href), 30000)
-    this.editor.markSaved()
-    this.workspace.refreshTitle()
-    this.workspace.notify('Download started · ' + a.download)
   }
 
   private command(action: string, reverse = false) {
@@ -161,7 +192,7 @@ export class App {
       if (cmd === 'keep' || cmd === 'restore' || cmd === 'flag') this.blocks.finish(e, w, cmd === 'keep')
       if (cmd !== 'flag') return
     }
-    const capture = ['build', 'flag', 'save', 'stage', 'select', 'open', 'new'].includes(cmd)
+    const capture = ['build', 'flag', 'save', 'stage', 'select', 'open', 'new', 'import', 'export', 'manage', 'asset-save'].includes(cmd)
     if (w.coding && this.panel && !this.panel.flush(capture)) {
       if (cmd === 'undo') this.panel.undoBlock()
       return
@@ -170,7 +201,8 @@ export class App {
       if (cmd === 'keep' || cmd === 'restore') this.player.finish(e, w, cmd === 'keep')
       return
     }
-    if (['open', 'new', 'rename', 'help', 'palette', 'costume', 'sprite', 'delete', 'rename-object', 'scripts'].includes(cmd)) {
+    if (['open', 'new', 'rename', 'help', 'palette', 'costume', 'sprite', 'delete', 'rename-object', 'scripts',
+      'import', 'export', 'duplicate', 'transform', 'new-backdrop'].includes(cmd)) {
       w.release()
       w.stopPreview()
     }
@@ -189,7 +221,38 @@ export class App {
         this.confirmReplace(() => createDialog('project', 'Untitled', (name, size, grass) => this.replace(newProject(name, size, grass))))
         break
       case 'example': this.dialog.close(); this.replace(example()); break
-      case 'open': this.file.click(); break
+      case 'open': case 'import':
+        this.file.accept = cmd === 'open' ? allFiles : extensions[arg as Asset['kind']]
+        this.file.click()
+        break
+      case 'export': {
+        const asset = assetAt(e, arg)
+        if (asset) this.save(asset)
+        break
+      }
+      case 'manage': {
+        const rect = document.querySelector('[data-action="' + action + '"]')!.getBoundingClientRect()
+        this.openMenu(assetAt(e, arg), rect.left, rect.bottom)
+        break
+      }
+      case 'asset-save': case 'asset-duplicate': case 'asset-rename': case 'asset-delete': {
+        const asset = this.contextAsset
+        this.contextAsset = undefined
+        el('asset-menu').hidePopover()
+        if (!asset) break
+        if (cmd === 'asset-save') this.save(asset)
+        else editAsset(cmd, e, asset, msg => w.notify(msg))
+        break
+      }
+      case 'new-backdrop':
+        nameDialog('New backdrop', 'Backdrop ' + (p.backdrops.length + 1), n => w.notify(e.addBackdrop(n)), 'Create')
+        break
+      case 'backdrop': e.switchBackdrop(index); break
+      case 'transform': transformDialog(e); break
+      case 'turn-box': case 'flip-box':
+        this.dialog.close()
+        w.notify(e.transform(cmd === 'turn-box' ? 'rotate' : 'flip', index, reverse))
+        break
       case 'save': this.save(); break
       case 'rename': nameDialog('Rename project', p.name, n => e.rename(p, n)); break
       case 'help': help(); break
@@ -223,25 +286,18 @@ export class App {
           case 'costume':
             createDialog('costume', 'Costume ' + (s.costumes.length + 1), (name, size) => e.addCostume(name, size))
             break
-          case 'rename-object': {
-            const item = e.editing ? current(s) : s
-            nameDialog(e.editing ? 'Rename costume' : 'Rename sprite', item.name, n => e.rename(item, n))
+          case 'rename-object': case 'delete': case 'duplicate': {
+            const asset = assetAt(e, e.editing ? 'costume' : 'sprite')
+            const action = cmd === 'rename-object' ? 'asset-rename' : 'asset-' + cmd
+            if (asset) editAsset(action, e, asset, msg => w.notify(msg))
             break
           }
-          case 'duplicate': w.notify(e.duplicate()); break
-          case 'delete':
-            confirmDialog(e.editing ? 'Delete costume?' : 'Delete sprite?',
-              'Remove ' + (e.editing ? current(s).name : s.name) + ' from this project?', 'Delete', () => {
-                if (e.editing) w.notify(e.deleteCostume())
-                else e.deleteSprite(s)
-              })
-            break
         }
     }
   }
 
   private keyboard(event: KeyboardEvent) {
-    if (this.dialog.open || event.target instanceof HTMLInputElement || event.altKey) return
+    if (this.dialog.open || el('asset-menu').matches(':popover-open') || event.target instanceof HTMLInputElement || event.altKey) return
     const key = event.key.toLowerCase()
     const mod = event.ctrlKey || event.metaKey
     if (this.player.running || this.blocks.active) {

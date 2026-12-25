@@ -32,19 +32,37 @@ From the checkout, run `npm run dev` and open the local address Vite prints. The
 | Camera presets | View menu at the upper left |
 | Grid, focus mode, controls | G, V, ? |
 | Move a selected sprite | Left / right along X, up / down along Z, Page Up / Down along Y |
+| Duplicate, rename, save or delete an asset | Right-click its sprite, costume or backdrop thumbnail |
+| Rotate or mirror the voxels | Select the stage or edit a costume, then **Rotate or flip** |
 | Turn a sprite | X, Y or Z buttons in the inspector. Shift-click reverses the turn |
 | Undo and redo | Ctrl Z and Ctrl Shift Z |
 | Open and save | Ctrl O and Ctrl S |
 
 **New** offers an empty stage, a grass floor or the sample island. **Save** downloads a new `.3dscratch` file. Check that the download completed before closing the page. There is no autosave or server storage.
 
+## Backdrops and reusable assets
+
+Select **Stage** in Build. Use **+** by **Backdrops** to add an empty one, or right-click a thumbnail and choose **Duplicate** to start with a copy. Select a thumbnail to edit that backdrop with the usual tools. All backdrops have the same size and share sprites and scripts. In Code, use Looks to switch backdrops and Events to respond to a change.
+
+**Rotate or flip** changes the voxels in the current backdrop or costume in one undoable step. Pick an axis for a 90° turn or a mirror. Shift-click reverses a turn. A costume's dimensions and origin move with its cells. A backdrop turn needs equal dimensions on the other two axes. Sprites keep their positions and orientations.
+
+Right-click a thumbnail to save an individual file. Use **Open** or the import button beside **Scene**, **Costumes** or **Backdrops** to bring it into another project. Import adds an independent copy. Name collisions receive a numeric suffix. Saving an asset leaves unsaved project edits marked.
+
+| File | Includes | Import |
+| --- | --- | --- |
+| `.3dsprite` | All costumes, scripts, current pose and visibility | Position adjusts to fit the stage if needed |
+| `.3dcostume` | Name, voxel box and origin | Select a sprite first. The new costume becomes active |
+| `.3dbackdrop` | Name and voxel box | Dimensions must match the stage |
+
+Sprite scripts keep references to other sprites and backdrops by name. Check menus marked **(missing)** after importing. The named assets can be added later.
+
 ## Model and file format
 
 - Coordinates start at zero. Y is height. Stage dimensions default to 128 × 128 × 128 and each axis can range from 1 to 256. Costumes default to 16³ and allow 1 to 64 per axis.
-- Each cell uses one byte. Zero means air. The shared versioned palette contains 15 procedural textures and 240 solid colors. A 128³ stage contributes exactly 2 MiB to the uncompressed file. Rendering uses additional memory, including noa's 16-bit chunk buffers.
+- Each cell uses one byte. Zero means air. The shared versioned palette contains 15 procedural textures and 240 solid colors. Each 128³ backdrop contributes exactly 2 MiB to the uncompressed file. Rendering uses additional memory, including noa's 16-bit chunk buffers.
 - Each sprite has an integer position and one of 24 axis-aligned orientations. The active costume's origin lands at the sprite position. A move, turn or costume switch must keep the origin and all occupied cells inside the stage. Empty margins can overhang. Sprites and scenery can overlap.
-- This build allows 64 sprites, 32 costumes per sprite and 32 MiB of raw voxel data per project. These are editor limits. Highly fragmented scenes can run out of graphics memory sooner. Edit history holds up to 256 actions and limits retained script deltas to 32 MiB, always allowing the latest action.
-- New files begin with `3DSC2`, then a little-endian 32-bit JSON header length, a UTF-8 header, stage bytes and costume bytes in sprite order. Z varies fastest, then Y, then X. The header records the dimensions, names, active costumes, origins, visibility and transforms. The header also stores validated block programs for the stage and each sprite. The reader accepts earlier `3DSC1` files. Camera, undo history, hotbar, runtime data and TypeScript macros stay outside the file.
+- This build allows up to 64 backdrops, 64 sprites, 32 costumes per sprite and 32 MiB of raw voxel data per project. These are editor limits. Highly fragmented scenes can run out of graphics memory sooner. Edit history holds up to 256 actions and budgets 32 MiB for retained edits, always allowing the latest action.
+- New files begin with `3DSC3`, then a little-endian 32-bit JSON header length, a UTF-8 header, backdrop bytes in stage order and costume bytes in sprite order. Z varies fastest, then Y, then X. The header records the dimensions, names, active backdrop and costumes, origins, visibility and transforms. The header also stores validated block programs for the stage and each sprite. The reader opens `3DSC1` and `3DSC2` projects with one backdrop. Individual assets use the same structure with type tags `3DSP1`, `3DCO1` and `3DBG1`. Camera, undo history, hotbar, runtime data and TypeScript macros stay outside the file.
 
 ## Architecture
 

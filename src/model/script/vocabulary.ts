@@ -15,7 +15,7 @@ export const keyCodes = new Map(keys.map(k => [k, k.length === 1
 // Scalars describe editable sockets, arrays are fixed menus. Named fields are
 // literal identifiers. Menu sockets can also accept a computed reporter.
 export type Slot = number | string | false | readonly string[] | { field: string } |
-  { menu: 'direction' | 'material' | 'target' | 'source', initial: string }
+  { menu: 'direction' | 'material' | 'target' | 'source' | 'backdrop', initial: string }
 const field = (name: string) => ({ field: name })
 const facing: Slot = { menu: 'direction', initial: '-Z' }
 const up: Slot = { menu: 'direction', initial: '+Y' }
@@ -26,6 +26,7 @@ function group(category: string, sprite = false) {
   return (shape: Shape, label: string, ...slots: Slot[]) => ({ category, sprite, shape, label, slots })
 }
 const motion = group('Motion', true), looks = group('Looks', true)
+const scene = group('Looks')
 const events = group('Events'), control = group('Control'), clones = group('Control', true)
 const sensing = group('Sensing'), contact = group('Sensing', true)
 const op = group('Operators'), data = group('Variables'), lists = group('Lists')
@@ -53,9 +54,13 @@ export const vocabulary = {
   hide: looks('command', 'hide'),
   costume: looks('number', 'costume number'),
   costumeName: looks('string', 'costume name'),
+  backdrop: scene('command', 'switch backdrop to %1', { menu: 'backdrop', initial: 'Backdrop 1' }),
+  nextBackdrop: scene('command', 'next backdrop'),
+  backdropInfo: scene('string', 'backdrop %1', ['number', 'name']),
   flag: events('hat', 'when green flag clicked'),
   key: events('hat', 'when %1 key pressed', keys),
   click: events('hat', 'when clicked'),
+  onBackdrop: events('hat', 'when backdrop switches to %1', field('Backdrop 1')),
   receive: events('hat', 'when I receive %1', message),
   send: events('command', 'broadcast %1', 'start'),
   sendWait: events('command', 'broadcast %1 and wait', 'start'),
@@ -115,6 +120,7 @@ export const vocabulary = {
   solid: build('boolean', 'voxel %1 occupied?', nearby),
   stamp: build('command', 'stamp costume'),
   write: voxels('command', 'set voxel x %1 y %2 z %3 to %4', 1, 1, 1, material),
+  fill: voxels('command', 'fill box from x %1 y %2 z %3 to x %4 y %5 z %6 with %7', 0, 0, 0, 4, 4, 4, material),
   read: voxels('number', 'voxel at x %1 y %2 z %3', 1, 1, 1),
   material: voxels('number', 'material %1', material),
   size: voxels('number', 'stage %1', ['width', 'height', 'depth']),

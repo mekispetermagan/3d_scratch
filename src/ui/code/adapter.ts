@@ -1,7 +1,7 @@
 import type * as Scratch from 'scratch-blocks'
 import type { Block, Program, Value } from '../../model/script/program.ts'
 import { initial, readProgram } from '../../model/script/program.ts'
-import type { Slot } from '../../model/script/vocabulary.ts'
+import type { Op, Slot } from '../../model/script/vocabulary.ts'
 import { hasBody, vocabulary } from '../../model/script/vocabulary.ts'
 import { colour, fromType, inline, inputName, operations, typeOf } from './blocks.ts'
 
@@ -20,6 +20,7 @@ function state(b: Block, sprite: boolean) {
   const result: State = { type: typeOf(b.op, sprite) }
   const inputs = result.inputs = {} as NonNullable<State['inputs']>
   const fields = result.fields = {} as NonNullable<State['fields']>
+  if (b.op === 'define') fields.FAST = !!b.fast
   vocabulary[b.op].slots.forEach((slot, i) => {
     const key = inputName(b.op, i)
     const value = b.args?.[i] ?? initial(slot)
@@ -42,7 +43,29 @@ function chain(blocks: Block[], sprite: boolean): State {
   return top!
 }
 
-export function toolbox(sprite: boolean, firstSprite?: string) {
+// Blockly rejects a value absent from a dropdown and silently selects the
+// first option. Retain external names when assets travel between projects.
+export function menuReferences(program: Program = []) {
+  const links = { backdrop: new Set<string>(), source: new Set<string>(), target: new Set<string>() }
+  const menus: Partial<Record<Op, keyof typeof links>> = {
+    backdrop: 'backdrop', onBackdrop: 'backdrop', clone: 'source', touching: 'target',
+  }
+  function visit(block: Block) {
+    const key = menus[block.op]
+    if (key) {
+      const arg = block.args?.[0]
+      const name = typeof arg === 'string' ? arg : block.defaults?.[0]
+      if (typeof name === 'string') links[key].add(name)
+    }
+    for (const arg of block.args ?? []) if (typeof arg === 'object') visit(arg)
+    block.body?.forEach(visit)
+    block.otherwise?.forEach(visit)
+  }
+  for (const stack of program) stack.blocks.forEach(visit)
+  return links
+}
+
+export function toolbox(sprite: boolean, firstSprite: string | undefined, firstBackdrop: string) {
   const categories = new Map<string, Scratch.utils.toolbox.BlockInfo[]>()
   for (const op of operations) {
     const definition = vocabulary[op]
@@ -50,6 +73,7 @@ export function toolbox(sprite: boolean, firstSprite?: string) {
     const category = definition.category
     if (!categories.has(category)) categories.set(category, [])
     const block: Block = { op }
+    if (op === 'backdrop' || op === 'onBackdrop') block.args = [firstBackdrop]
     if (op === 'clone' && !sprite) {
       if (!firstSprite) continue
       block.args = [firstSprite]
@@ -69,6 +93,7 @@ function read(b: Scratch.Block): Block {
   const op = fromType.get(b.type)
   if (!op) throw new Error('Unsupported block ' + b.type)
   const result: Block = { op }
+  if (op === 'define' && b.getFieldValue('FAST') === 'TRUE') result.fast = true
   const slots = vocabulary[op].slots
   if (slots.length) result.args = slots.map((slot, i) => {
     const key = inputName(op, i)

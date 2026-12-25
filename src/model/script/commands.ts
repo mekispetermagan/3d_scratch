@@ -30,6 +30,7 @@ export function execute(op: Op, args: Value[], env: Environment, self: Subject) 
     case 'show': actor?.show(); break
     case 'hide': actor?.hide(); break
     case 'reset': env.timerStart = env.frame; break
+    case 'fill': env.stage.fill(position(args), position(args.slice(3)), id(args[6])); break
     case 'write': env.stage.write(position(args), id(d)); break
     case 'put': if (actor) env.stage.write(actor.nearby(String(b)), id(a)); break
     case 'erase': if (actor) env.stage.write(actor.nearby(String(a)), 0); break

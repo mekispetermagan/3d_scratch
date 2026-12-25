@@ -1,8 +1,8 @@
 import { point, turnLocal, directionName, forward } from './orientation.ts'
 import { add, axes, dot, inside, quarterTurn, rotate, sub } from '../geometry.ts'
 import type { Vec } from '../geometry.ts'
-import { current, fits, spriteBounds, worldCell, VoxelBox } from '../project.ts'
-import type { Project, Sprite } from '../project.ts'
+import { current, fits, spriteBounds, worldCell, Project, VoxelBox } from '../project.ts'
+import type { Sprite } from '../project.ts'
 
 type Axis = 'x' | 'y' | 'z'
 const directions: Record<string, Vec> = {
@@ -10,13 +10,14 @@ const directions: Record<string, Vec> = {
 }
 type Direction = 'forward' | 'back' | 'left' | 'right' | 'up' | 'down'
 
-function someVoxel(sprite: Sprite, test: (p: Vec, id: number) => boolean) {
+function someVoxel(stage: Stage, sprite: Sprite, test: (p: Vec, id: number) => boolean) {
   const box = current(sprite).box
   const b = box.occupied()
   if (!b) return false
   for (let x = b.min[0]; x <= b.max[0]; x++)
     for (let y = b.min[1]; y <= b.max[1]; y++)
       for (let z = b.min[2]; z <= b.max[2]; z++) {
+        stage.scannedCells++
         const id = box.get(x, y, z)
         if (id && test(worldCell(sprite, [x, y, z]), id)) return true
       }
@@ -96,14 +97,14 @@ export class Actor {
   }
 
   touchingTerrain() {
-    return someVoxel(this.sprite, p => !!this.stage.read(p))
+    return someVoxel(this.stage, this.sprite, p => !!this.stage.read(p))
   }
 
   touching(other: Actor) {
     const a = this.bounds, b = other.bounds
     if (axes.some(i => a.min[i] > b.max[i] || b.min[i] > a.max[i])) return false
     const c = current(other.sprite)
-    return someVoxel(this.sprite, p => {
+    return someVoxel(this.stage, this.sprite, p => {
       const delta = sub(p, other.position)
       const local = other.sprite.basis.map(axis => dot(axis, delta)) as Vec
       return !!c.box.get(...add(c.origin, local))
@@ -111,7 +112,7 @@ export class Actor {
   }
 
   stamp() {
-    someVoxel(this.sprite, (p, id) => {
+    someVoxel(this.stage, this.sprite, (p, id) => {
       this.stage.write(p, id)
       return false
     })
@@ -123,15 +124,44 @@ export class Actor {
 export class Stage {
   readonly actors: readonly Actor[]
   readonly selected: Actor | undefined
-  private box: VoxelBox
+  // Cumulative counters let the scheduler bound costly stamps, collision
+  // checks and bulk fills independently of how many blocks requested them.
+  scannedCells = 0
+  filledCells = 0
+  private preview: Project
   private dirty: Vec[] | null = []
   private keys: ReadonlySet<string> = new Set()
 
   constructor(preview: Project, selected: number) {
-    this.box = preview.stage
+    this.preview = preview
     this.actors = preview.sprites.map(s => new Actor(s, this))
     this.selected = this.actors[selected]
   }
+  private get box() { return this.preview.stage }
+  get backdropName() { return this.preview.backdrop.name }
+  get backdropNumber() { return this.preview.activeBackdrop + 1 }
+  nextBackdrop() {
+    return this.switchBackdrop(this.backdropNumber % this.preview.backdrops.length + 1)
+  }
+
+  switchBackdrop(value: string | number) {
+    const key = String(value).trim().toLowerCase()
+    const byName = typeof value === 'string'
+      ? this.preview.backdrops.findIndex(b => b.name.trim().toLowerCase() === key) : -1
+    const index = byName >= 0 ? byName : Number(value) - 1
+    if (!Number.isInteger(index) || !this.preview.backdrops[index] || index === this.preview.activeBackdrop) return false
+    this.preview.activeBackdrop = index
+    this.dirty = null
+    return true
+  }
+
+  fill(a: Vec, b: Vec, id: number) {
+    const cells = this.box.fill(a, b, id)
+    this.filledCells += cells
+    if (cells) this.dirty = null
+    return cells
+  }
+
   get size(): Vec { return [...this.box.size] }
   keyPressed(code: string) { return this.keys.has(code) }
   updateKeys(keys: ReadonlySet<string>) { this.keys = keys }
@@ -162,11 +192,9 @@ export interface Macro {
 }
 
 export function copyForPlayback(original: Project): Project {
-  return {
-    name: original.name,
-    stage: new VoxelBox(original.stage.size, original.stage.data.slice()),
-    sprites: original.sprites.map(s => ({ ...s })),
-  }
+  const backdrops = original.backdrops.map(({ name, box }) =>
+    ({ name, box: new VoxelBox(box.size, box.data.slice()) }))
+  return new Project(original.name, backdrops, original.sprites.map(s => ({ ...s })), original.activeBackdrop)
 }
 
 export class Playback {

@@ -34,6 +34,11 @@ A yield gives the browser a chance to draw the result and handle Restore. The nu
 | `stage.keyPressed('ArrowUp')` | Read a held key or a tap since the previous yield. Uses keyboard codes such as `KeyA` and `Space` |
 | `stage.read([x,y,z])` | Material ID, zero for air, undefined outside the stage |
 | `stage.write([x,y,z], id)` | Change a cell, returning true if it changed. Use zero to erase |
+| `stage.fill(a, b, id)` | Fill the intersection of the inclusive box with the active backdrop. Returns the number of cells covered, including unchanged cells |
+| `stage.backdropName`, `stage.backdropNumber` | Current name and one-based index |
+| `stage.switchBackdrop(nameOrNumber)`, `stage.nextBackdrop()` | Switch by name or one-based index, or advance with wraparound. Returns true on change |
+
+Changes to all visited backdrops and the final selection are kept or discarded together.
 
 ## Actor
 

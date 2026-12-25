@@ -38,13 +38,13 @@ export function layout() {
       ${btn('scripts', 'play', 'Preview a TypeScript script', '<span>Macros</span>', 'secondary')}
       <i></i>
       ${btn('new', 'new', 'New project', '<span>New</span>')}
-      ${btn('open', 'folder', 'Open project (Ctrl O)', '<span>Open</span>')}
+      ${btn('open', 'folder', 'Open project or asset (Ctrl O)', '<span>Open</span>')}
       ${btn('save', 'save', 'Save project (Ctrl S)', 'Save', 'accent')}
       <i></i>
       <div class="run-buttons">
         ${btn('flag', 'flag', 'Run project from the beginning')}${btn('stop', 'stop', 'Stop project')}
       </div>
-      <input type="file" id="file" accept=".3dscratch" hidden>
+      <input type="file" id="file" hidden>
     </header>
     <main>
       <section id="coding">
@@ -90,6 +90,7 @@ export function layout() {
         <div id="details"></div>
       </aside>
     </main>
+    <div id="asset-menu" popover></div>
     <dialog id="modal"></dialog>`
 }
 
@@ -101,8 +102,8 @@ const thumb = (box: VoxelBox) => {
 export function previewCell(box: VoxelBox, editing: boolean) {
   const target = document.querySelector(editing ? '#scene .row.active .thumb' : '[data-action="stage"] .thumb')
   if (target) target.outerHTML = thumb(box)
-  const costume = editing && document.querySelector('.outfit[aria-pressed=true] .thumb')
-  if (costume) costume.outerHTML = thumb(box)
+  const item = document.querySelector('.outfit[aria-pressed=true][data-asset^="' + (editing ? 'costume' : 'backdrop') + '"] .thumb')
+  if (item) item.outerHTML = thumb(box)
 }
 
 export function renderScene(project: Project, selected: Sprite | null, editing: boolean) {
@@ -113,15 +114,17 @@ export function renderScene(project: Project, selected: Sprite | null, editing: 
     <div class="rows"><div class="row active"><div class="item">${thumb(current(selected!).box)}
       <div><strong>${escapeText(selected!.name)}</strong><small>Editing costume</small></div>
     </div></div></div>` : `
-    <div class="heading"><h2>Scene</h2>${btn('sprite', 'plus', 'Add sprite', 'Sprite', 'secondary')}</div>
+    <div class="heading"><h2>Scene</h2><div class="group">
+      ${btn('import:sprite', 'upload', 'Import sprite')}${btn('sprite', 'plus', 'Add sprite', 'Sprite', 'secondary')}
+    </div></div>
     <div id="rows" class="rows">
       <div class="row ${selected ? '' : 'active'}">
-        <button class="item" data-action="stage">${thumb(project.stage)}
-          <div><strong>Stage</strong><small>${dims(project.stage.size)}</small></div>
+        <button class="item" data-action="stage" data-asset="backdrop:${project.activeBackdrop}" title="Right-click for backdrop options">${thumb(project.stage)}
+          <div><strong>Stage</strong><small>${escapeText(project.backdrop.name)} · ${dims(project.stage.size)}</small></div>
         </button>
       </div>
       ${project.sprites.map((s, i) => `<div class="row ${s === selected ? 'active' : ''} ${s.visible ? '' : 'muted'}">
-        <button data-action="select:${i}" class="item">
+        <button data-action="select:${i}" data-asset="sprite:${i}" title="Right-click for sprite options" class="item">
           ${thumb(current(s).box)}
           <div><strong>${escapeText(s.name)}</strong><small>${s.costumes.length} costume${s.costumes.length === 1 ? '' : 's'}</small></div>
         </button>
@@ -151,15 +154,24 @@ function vectorInputs(label: string, action: string, value: Vec) {
     `<label class="xyz">${'XYZ'[i]}<input aria-label="${label} ${'XYZ'[i]}" type="number" step="1" value="${n}" data-${action}="${i}"></label>`).join('')}</div>`
 }
 
-export function inspector(sprite: Sprite | null, editing: boolean, chosen: number, playing: boolean) {
+export function inspector(project: Project, sprite: Sprite | null, editing: boolean, chosen: number, playing: boolean) {
   const details = el('details')
   if (!sprite) {
     details.innerHTML = `
+      <div class="heading"><h2>Backdrops</h2><div class="group">
+        ${btn('manage:backdrop', 'more', 'Backdrop options')}
+        ${btn('import:backdrop', 'upload', 'Import backdrop')}${btn('new-backdrop', 'plus', 'New backdrop')}
+      </div></div>
+      <div class="outfits backdrops">${project.backdrops.map((b, i) => `<button class="outfit" data-action="backdrop:${i}" data-asset="backdrop:${i}"
+        aria-pressed="${project.activeBackdrop === i}" title="${escapeText(b.name)} · Right-click for options">
+        ${thumb(b.box)}<span>${escapeText(b.name)}</span></button>`).join('')}</div>
+      ${btn('transform', 'flip', 'Transform backdrop', 'Rotate or flip', 'wide')}
       <div class="heading"><h2>Materials</h2><button class="link" data-action="palette">View all ${icon('arrow')}</button></div>
       <h3>Textures</h3>
       <div class="samples">${Array.from({ length: 15 }, (_, i) => materialButton(i + 1, chosen)).join('')}</div>
       <h3>Colors</h3>
       <div class="samples">${[25, 40, 17, 26, 38, 23, 19, 20, 29, 30, 31, 24, 35, 34, 22].map(id => materialButton(id, chosen)).join('')}</div>`
+    revealActive(details)
     return
   }
   const s = sprite
@@ -168,6 +180,7 @@ export function inspector(sprite: Sprite | null, editing: boolean, chosen: numbe
     <div class="heading">
       <h2>${editing ? 'Costume' : 'Sprite'}</h2>
       <div class="group">
+      ${btn('export:' + (editing ? 'costume' : 'sprite'), 'download', editing ? 'Save costume' : 'Save sprite')}
       ${btn('rename-object', 'pencil', 'Rename')}${btn('duplicate', 'copy', 'Duplicate')}
       ${!editing || s.costumes.length > 1 ? btn('delete', 'trash', 'Delete', '', 'danger') : ''}
       </div>
@@ -176,6 +189,7 @@ export function inspector(sprite: Sprite | null, editing: boolean, chosen: numbe
       <strong class="name">${escapeText(c.name)}</strong><small>${dims(c.box.size)}</small>
       ${vectorInputs('Origin', 'origin', c.origin)}
       ${btn('tool:origin', 'origin', 'Set origin with a click', 'Pick origin', 'wide')}
+      ${btn('transform', 'flip', 'Transform costume', 'Rotate or flip', 'wide')}
     ` : `
       ${vectorInputs('Position', 'position', s.position)}
       <h3>Rotate 90°</h3>
@@ -184,8 +198,18 @@ export function inspector(sprite: Sprite | null, editing: boolean, chosen: numbe
     `}
     <div class="heading sub"><h2>Costumes</h2><div class="group">
       ${!editing && s.costumes.length > 1 ? btn('play', playing ? 'stop' : 'play', playing ? 'Stop preview' : 'Preview animation') : ''}
-      ${btn('costume', 'plus', 'New costume')}</div></div>
-    <div class="outfits">${s.costumes.map((item, i) => `<button class="outfit" data-action="wear:${i}" aria-pressed="${s.active === i}" title="${escapeText(item.name)}">
+      ${btn('manage:costume', 'more', 'Costume options')}
+      ${btn('import:costume', 'upload', 'Import costume')}${btn('costume', 'plus', 'New costume')}</div></div>
+    <div class="outfits">${s.costumes.map((item, i) => `<button class="outfit" data-action="wear:${i}" data-asset="costume:${i}" aria-pressed="${s.active === i}" title="${escapeText(item.name)} · Right-click for options">
       ${thumb(item.box)}<span>${escapeText(item.name)}</span></button>`).join('')}</div>
     ${editing ? btn('back', 'check', 'Done editing', 'Done', 'wide accent') : btn('edit', 'brush', 'Edit costume', 'Edit costume', 'wide accent')}`
+  revealActive(details)
+}
+
+function revealActive(details: HTMLElement) {
+  const item = details.querySelector<HTMLElement>('.outfit[aria-pressed=true]')
+  const list = item?.parentElement
+  if (!list || !item) return
+  list.scrollLeft = item.offsetLeft - list.offsetLeft - (list.clientWidth - item.offsetWidth) / 2
+  list.scrollTop = item.offsetTop - list.offsetTop - (list.clientHeight - item.offsetHeight) / 2
 }

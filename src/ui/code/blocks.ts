@@ -20,7 +20,7 @@ export const colour = (category: string) => styles[category][1]
 const blockStyles = Object.fromEntries(Object.values(styles).map(([key, colourPrimary, colourSecondary, colourTertiary]) =>
   [key, { colourPrimary, colourSecondary, colourTertiary }]))
 blockStyles.textField = { colourPrimary: '#FFFFFF', colourSecondary: '#FFFFFF', colourTertiary: '#FFFFFF' }
-for (const key of ['pen', 'motion', 'control', 'sensing']) {
+for (const key of ['pen', 'motion', 'control', 'sensing', 'looks']) {
   blockStyles[key + '_selected'] = { ...blockStyles[key], colourPrimary: blockStyles[key].colourTertiary }
 }
 export const theme = new Scratch.Theme('default', blockStyles)
@@ -70,14 +70,23 @@ function argument(slot: Slot, i: number) {
 function register(type: string, label: string, args: object[], category: string, shape: string) {
   Scratch.Blocks[type] = {
     init(this: Scratch.Block) {
-      this.jsonInit({ message0: label, args0: args, extensions: ['colours_' + styles[category][0], shape] })
+      const extensions = ['colours_' + styles[category][0], shape]
+      if (type === 'voxel_define') {
+        this.jsonInit({ message0: label + ' %2', args0: [...args, { type: 'input_end_row' }], extensions,
+          message1: '%1 run without frame advancement',
+          args1: [{ type: 'field_checkbox', name: 'FAST', checked: false }] })
+      } else if (type === 'voxel_fill') {
+        this.jsonInit({ message0: 'fill box from x %1 y %2 z %3 %4', args0: [...args.slice(0, 3), { type: 'input_end_row' }], extensions,
+          message1: 'to x %1 y %2 z %3 %4', args1: [...args.slice(3, 6), { type: 'input_end_row' }],
+          message2: 'with %1', args2: args.slice(6) })
+      } else this.jsonInit({ message0: label, args0: args, extensions })
     },
   }
 }
 
 Scratch.ScratchMsgs.setLocale('en')
 for (const op of operations) {
-  if (native[op]) continue
+  if (native[op] || op === 'onBackdrop') continue
   const { label, category, slots, shape } = vocabulary[op]
   const extension = { hat: 'shape_hat',
     command: 'shape_statement', end: 'shape_end', string: 'output_string', number: 'output_number', boolean: 'output_boolean' }
@@ -93,11 +102,28 @@ register('material_menu', '%1', [{ type: 'field_dropdown', name: 'VALUE',
     return [entry, String(i)]
   }) }], 'Voxels', 'output_number')
 
-export function registerSpriteMenus(names: () => string[], sprite: () => boolean) {
-  function menu(type: string, category: string, prefix: () => string[]) {
-    register(type, '%1', [{ type: 'field_dropdown', name: 'VALUE',
-      options: () => options([...new Set([...prefix(), ...names()])]) }], category, 'output_string')
+type References = Record<'backdrop' | 'source' | 'target', Set<string>>
+
+export function registerMenus(names: () => string[], sprite: () => boolean, backdrops: () => string[], links: () => References) {
+  function choices(key: keyof References, available: string[]) {
+    const values = new Set(available)
+    const result = options([...values])
+    for (const ref of links()[key]) {
+      if (!values.has(ref)) {
+        const exists = available.some(n => n.trim().toLowerCase() === ref.trim().toLowerCase())
+        result.push([exists ? ref : ref + ' (missing)', ref])
+      }
+    }
+    return result
   }
-  menu('source_menu', 'Control', () => sprite() || !names().length ? ['myself'] : [])
-  menu('target_menu', 'Sensing', () => ['any sprite'])
+  const backdropMenu = { type: 'field_dropdown', options: () => choices('backdrop', backdrops()) }
+  register('backdrop_menu', '%1', [{ ...backdropMenu, name: 'VALUE' }], 'Looks', 'output_string')
+  register(typeOf('onBackdrop', false), vocabulary.onBackdrop.label,
+    [{ ...backdropMenu, name: inputName('onBackdrop', 0) }], 'Events', 'shape_hat')
+  function menu(key: 'source' | 'target', category: string, prefix: () => string[]) {
+    register(key + '_menu', '%1', [{ type: 'field_dropdown', name: 'VALUE',
+      options: () => choices(key, [...prefix(), ...names()]) }], category, 'output_string')
+  }
+  menu('source', 'Control', () => sprite() || !names().length ? ['myself'] : [])
+  menu('target', 'Sensing', () => ['any sprite'])
 }

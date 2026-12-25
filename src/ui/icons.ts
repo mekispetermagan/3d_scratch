@@ -1,4 +1,8 @@
 const paths = {
+  upload: 'M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5',
+  download: 'M12 3v13m-5-5 5 5 5-5M4 15v5h16v-5',
+  more: 'M5 12h.2M12 12h.2M19 12h.2',
+  flip: 'M12 2v3m0 5v4m0 5v3M8 5v14H2zM16 5v14h6z',
   code: 'm7 6-6 6 6 6m10-12 6 6-6 6M14 4l-4 16',
   flag: 'M5 22V4c6-6 9 5 16 0v11c-8 5-10-6-16 0',
   undo: 'M9 5 3 11l6 6M4 11h10q7 0 7 8',

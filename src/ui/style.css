@@ -334,3 +334,19 @@ dialog:has(.controls) { width:min(540px,94vw) }
   content:""; width:21px; height:21px; background:var(--swatch) center/cover;
   image-rendering:pixelated; box-shadow:inset 0 0 0 1px #0002; border-radius:4px
 }
+
+#asset-menu {
+  position:fixed; inset:auto; margin:0; width:194px; padding:6px; border-radius:12px;
+  background:var(--panel); color:var(--ink); border:1px solid #536078; box-shadow:0 12px 32px #0e162a50
+}
+#asset-menu strong { margin:5px 10px 6px; color:var(--muted); font-size:13px }
+#asset-menu button { width:100%; justify-content:flex-start; gap:10px }
+#asset-menu .danger { color:#ff989d }
+#scene .item small { overflow:hidden; text-overflow:ellipsis }
+.group button[data-action^="manage"] svg { stroke-width:4 }
+#scene .group { align-items:center; gap:6px }
+#scene .group .secondary { padding:0 10px }
+.outfits { max-height:218px; overflow:auto; scrollbar-width:thin; scrollbar-color:#465572 transparent }
+.backdrops { display:flex; gap:6px; padding-bottom:3px }
+.backdrops .outfit { flex:none; width:calc((100% - 12px)/3) }
+#modal .triple button.xyz { justify-content:center }

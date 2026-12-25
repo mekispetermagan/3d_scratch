@@ -9,6 +9,10 @@ import { keyCodes, vocabulary } from './vocabulary.ts'
 export const MAX_CLONES = 300
 const MAX_THREADS = 2048
 const MAX_STEPS = 128
+const FAST_STEPS = 32768
+// Numbers suspend for a frame count (zero continues). Fast steps share an
+// extra allowance. Bulk edits are charged by volume, even in fast procedures.
+type Step = number | 'fast' | 'stop'
 
 interface Target extends Subject {
   sprite?: Sprite
@@ -20,7 +24,7 @@ interface Target extends Subject {
 interface Thread {
   target: Target
   script: Stack
-  run: Generator<number>
+  run: Generator<Step>
   wake: number
   done: boolean
 }
@@ -47,6 +51,7 @@ export class Runtime implements Environment {
   private queued = new Set<Thread>()
   private singleStack = false
   private lastId = 0
+  private eventChecks = 0
   private originalCount: number
   private previous: ReadonlySet<string> = new Set()
 
@@ -86,7 +91,7 @@ export class Runtime implements Environment {
     if (old) return old
     if (this.queued.size >= MAX_THREADS) return
     const code = vocabulary[script.blocks[0].op].shape === 'hat' ? script.blocks.slice(1) : script.blocks
-    const thread: Thread = { target, script, wake, done: false, run: this.sequence(target, code, [], 0) }
+    const thread: Thread = { target, script, wake, done: false, run: this.sequence(target, code, [], 0, !!script.blocks[0].fast) }
     queued.set(script, thread)
     this.queued.add(thread)
     return thread
@@ -135,23 +140,35 @@ export class Runtime implements Environment {
       running.set(t.script, t)
       this.threads.add(t)
     }
+    let bonus = FAST_STEPS * 2
     for (const t of this.threads) {
       if (t.wake > this.frame) continue
-      for (let i = 0; i < MAX_STEPS && !t.done; i++) {
+      let ordinary = MAX_STEPS, fast = FAST_STEPS
+      const fillLimit = this.stage.filledCells + 4 * 1024 * 1024
+      const scanLimit = this.stage.scannedCells + 128 * 1024
+      const eventLimit = this.eventChecks + 128 * 1024
+      while (ordinary > 0 && !t.done) {
         const step = t.run.next()
-        if (step.done || step.value < 0) { this.cancel(t); break }
-        if (step.value > 0) { t.wake = this.frame + step.value; break }
+        if (step.done || step.value === 'stop') { this.cancel(t); break }
+        const cost = step.value
+        if (typeof cost === 'number' && cost > 0) { t.wake = this.frame + cost; break }
+        if (this.stage.filledCells >= fillLimit || this.stage.scannedCells >= scanLimit || this.eventChecks >= eventLimit) break
+        if (cost === 'fast' && bonus > 0) {
+          bonus--
+          if (--fast === 0) break
+        } else ordinary--
       }
     }
   }
 
-  private broadcast(message: string) {
+  private notify(event: 'receive' | 'onBackdrop', message: string) {
     const receivers: Thread[] = []
     for (const target of this.targets) {
       if (target.dead) continue
+      this.eventChecks += target.scripts.length + 1
       for (const script of target.scripts) {
         const hat = script.blocks[0]
-        if (hat.op !== 'receive' || name(String(hat.args![0])) !== message) continue
+        if (hat.op !== event || name(String(hat.args![0])) !== message) continue
         const thread = this.launch(target, script, this.frame + 1)
         if (thread) receivers.push(thread)
       }
@@ -190,23 +207,24 @@ export class Runtime implements Environment {
     this.targets.length = this.originalCount + 1
   }
 
-  // A zero yield consumes one instruction of the per-thread budget. Positive
-  // yields suspend for that many ticks. Empty loops therefore also yield.
-  private *sequence(self: Target, blocks: Block[], params: Value[], depth: number): Generator<number> {
+  // Count every iteration, including empty loops. Fast mode is lexical to
+  // a call chain and survives explicit waits without affecting other scripts.
+  private *sequence(self: Target, blocks: Block[], params: Value[], depth: number, fast: boolean): Generator<Step> {
+    const step = fast ? 'fast' : 0
     for (const block of blocks) {
       const args = inputs(block, this, self, params)
       const [a, b, c] = args
       const body = block.body ?? []
       switch (block.op) {
         case 'if': case 'ifElse':
-          yield* this.sequence(self, truth(a) ? body : block.otherwise ?? [], params, depth)
+          yield* this.sequence(self, truth(a) ? body : block.otherwise ?? [], params, depth, fast)
           break
         case 'repeat': case 'forever': case 'until': {
           let count = block.op === 'repeat' ? Math.round(number(a)) : Infinity
           let finished = block.op === 'until' && truth(a)
           while (count-- > 0 && !finished) {
-            yield* this.sequence(self, body, params, depth)
-            yield 1
+            yield* this.sequence(self, body, params, depth, fast)
+            yield fast ? 'fast' : 1
             if (block.op === 'until') finished = truth(evaluate(block.args![0], this, self, params))
           }
           break
@@ -218,27 +236,33 @@ export class Runtime implements Environment {
         case 'frames': yield Math.max(1, Math.round(number(a))); break
         case 'clone': this.clone(self, name(a)); break
         case 'deleteClone': this.remove(self); return
+        case 'backdrop': case 'nextBackdrop': {
+          const changed = block.op === 'nextBackdrop' ? this.stage.nextBackdrop()
+            : this.stage.switchBackdrop(typeof a === 'number' ? a : String(a))
+          if (changed) this.notify('onBackdrop', name(this.stage.backdropName))
+          break
+        }
         case 'send': case 'sendWait': {
-          const pending = this.broadcast(name(a))
+          const pending = this.notify('receive', name(a))
           if (block.op === 'sendWait') while (pending.some(t => !t.done)) yield 1
           break
         }
         case 'stop':
           if (a === 'all') this.stop()
-          else yield -1
+          else yield 'stop'
           return
         case 'call': {
           const procedure = self.scripts.find(({ blocks: [hat] }) =>
             hat.op === 'define' && name(String(hat.args![0])) === name(a))
           if (procedure && depth < 32) {
-            yield 0
-            yield* this.sequence(self, procedure.blocks.slice(1), [b, c], depth + 1)
+            yield step
+            yield* this.sequence(self, procedure.blocks.slice(1), [b, c], depth + 1, fast || !!procedure.blocks[0].fast)
           }
           break
         }
         default: execute(block.op, args, this, self)
       }
-      yield 0
+      yield step
     }
   }
 }

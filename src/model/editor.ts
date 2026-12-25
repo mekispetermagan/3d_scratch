@@ -3,9 +3,13 @@ import { add, inside, quarterTurn, same, volume } from './geometry.ts'
 import type { Vec } from './geometry.ts'
 import {
   byteCount, current, worldCell, fits, fittedPosition, makeCostume, makeSprite, validSize, VoxelBox,
-  MAX_BYTES, MAX_COSTUME, MAX_COSTUMES, MAX_SPRITES
+  MAX_BYTES, MAX_COSTUME, MAX_COSTUMES, MAX_SPRITES, MAX_BACKDROPS
 } from './project.ts'
-import type { Costume, Project, Sprite } from './project.ts'
+import type { Backdrop, Costume, Project, Sprite } from './project.ts'
+import { copyCostume, copySprite, uniqueName, renameBackdrop } from './assets.ts'
+import type { Asset } from './assets.ts'
+import { canRotate, transformBox } from './transform.ts'
+import type { Transform } from './transform.ts'
 import { previewChanges } from './changes.ts'
 
 interface Selection { sprite: Sprite | null, editing: boolean }
@@ -20,10 +24,6 @@ interface Command {
 }
 
 export const outside = "That would put the sprite outside the stage."
-
-function copyCostume(c: Costume, name: string): Costume {
-  return { name, origin: [...c.origin], box: new VoxelBox(c.box.size, c.box.data.slice()) }
-}
 
 export class Editor {
   readonly project: Project
@@ -101,15 +101,77 @@ export class Editor {
     if (c) { this.undoStack.push(c); this.run(c, true) }
   }
 
-  private patch<T extends object>(target: T, updates: Partial<T>, after = this.selection) {
+  private patch<T extends object>(target: T, updates: Partial<T>, after = this.selection, bytes = 0) {
     const old: Partial<T> = {}
     for (const key in updates) old[key] = target[key]
-    this.change(forward => Object.assign(target, forward ? updates : old), after)
+    this.change(forward => Object.assign(target, forward ? updates : old), after, undefined, bytes)
   }
 
-  rename(target: Project | Sprite | Costume, name: string) {
+  rename(target: Project | Sprite | Costume | Backdrop, name: string) {
     const trimmed = name.trim().slice(0, 48)
-    if (trimmed && trimmed !== target.name) this.patch(target, { name: trimmed })
+    if (!trimmed || trimmed === target.name) return
+    const p = this.project
+    if (!('box' in target) || !p.backdrops.includes(target)) {
+      this.patch(target, { name: trimmed })
+      return
+    }
+    const before = target.name
+    if (uniqueName(p.backdrops.filter(b => b !== target), trimmed) !== trimmed) return 'That backdrop name is already in use.'
+    const updates = [p, ...p.sprites].flatMap(owner => {
+      const scripts = owner.scripts
+      if (!scripts) return []
+      const next = renameBackdrop(scripts, before, trimmed)
+      return next === scripts ? [] : [{ owner, scripts, next }]
+    })
+    this.change(forward => {
+      target.name = forward ? trimmed : before
+      for (const u of updates) u.owner.scripts = forward ? u.next : u.scripts
+    }, this.selection, undefined, updates.reduce((n, u) => n + 2 * JSON.stringify(u.scripts).length, 0))
+  }
+
+  switchBackdrop(index: number) {
+    const p = this.project
+    if (!p.backdrops[index] || index === p.activeBackdrop) return
+    this.patch(p, { activeBackdrop: index })
+  }
+
+  addBackdrop(name: string, source?: VoxelBox) {
+    const p = this.project
+    if (p.backdrops.length >= MAX_BACKDROPS) return 'The stage already has 64 backdrops.'
+    if (source && !same(source.size, p.stage.size)) return 'Backdrop must match the stage size of ' + p.stage.size.join(' × ') + '.'
+    const bytes = p.stage.data.length
+    if (byteCount(p) + bytes > MAX_BYTES) return 'The project is at its voxel limit.'
+    const backdrop = { name: uniqueName(p.backdrops, name), box: new VoxelBox(p.stage.size, source?.data.slice()) }
+    this.patch(p, { backdrops: [...p.backdrops, backdrop], activeBackdrop: p.backdrops.length },
+      { sprite: null, editing: false }, bytes)
+  }
+
+  deleteBackdrop(index: number) {
+    const p = this.project
+    if (p.backdrops.length === 1) return 'The stage needs at least one backdrop.'
+    if (!p.backdrops[index]) return
+    const backdrops = p.backdrops.filter((_, i) => i !== index)
+    const activeBackdrop = index === p.activeBackdrop
+      ? Math.min(index, backdrops.length - 1) : backdrops.indexOf(p.backdrop)
+    this.patch(p, { backdrops, activeBackdrop }, this.selection, p.stage.data.length)
+  }
+
+  transform(action: Transform, axis: number, reverse = false) {
+    if (!Number.isInteger(axis) || axis < 0 || axis > 2) return 'Choose X, Y or Z.'
+    const s = this.sprite
+    if (!this.editing) {
+      const b = this.project.backdrop
+      if (action === 'rotate' && !canRotate(b.box.size, axis)) return 'The perpendicular stage dimensions must match.'
+      const { box } = transformBox(b.box, action, axis, reverse)
+      this.patch(b, { box }, this.selection, box.data.length)
+    } else if (s) {
+      const c = current(s)
+      const { box, map } = transformBox(c.box, action, axis, reverse)
+      const origin = map(c.origin)
+      const costumes = s.costumes.map(item => item === c ? { ...c, box, origin } : item)
+      if (!fits({ ...s, costumes }, this.project.stage.size)) return outside
+      this.patch(c, { box, origin }, this.selection, box.data.length)
+    }
   }
 
   setVoxel(cell: Vec, id: number) {
@@ -146,16 +208,40 @@ export class Editor {
     const bytes = copy ? copy.costumes.reduce((n, c) => n + c.box.data.length, 0) : volume(size)
     if (byteCount(p) + bytes > MAX_BYTES) return 'The project is at its voxel limit.'
     const sprite: Sprite = copy
-      ? { ...copy, name, position, visible: true, costumes: copy.costumes.map(c => copyCostume(c, c.name)) }
-      : makeSprite(name, position, makeCostume('Costume 1', size))
+      ? { ...copySprite(copy), name: uniqueName(p.sprites, name), position, visible: true }
+      : makeSprite(uniqueName(p.sprites, name), position, makeCostume('Costume 1', size))
+    return this.insertSprite(sprite, !copy, bytes)
+  }
+
+  private insertSprite(sprite: Sprite, editing: boolean, bytes: number) {
+    const p = this.project
     const fit = fittedPosition(sprite, p.stage.size)
     if (!fit) return outside
     sprite.position = fit
-    this.patch(p, { sprites: [...p.sprites, sprite] }, { sprite, editing: !copy })
+    this.patch(p, { sprites: [...p.sprites, sprite] }, { sprite, editing }, bytes)
+  }
+
+  importAsset(asset: Asset) {
+    const p = this.project
+    switch (asset.kind) {
+      case 'backdrop': return this.addBackdrop(asset.value.name, asset.value.box)
+      case 'costume':
+        if (!this.sprite) return 'Select a sprite before importing a costume.'
+        return this.insertCostume(asset.value)
+      case 'sprite': {
+        if (p.sprites.length >= MAX_SPRITES) return 'The stage already has 64 sprites.'
+        const bytes = asset.value.costumes.reduce((n, c) => n + c.box.data.length, 0)
+        if (byteCount(p) + bytes > MAX_BYTES) return 'The project is at its voxel limit.'
+        const sprite = copySprite(asset.value)
+        sprite.name = uniqueName(p.sprites, sprite.name)
+        return this.insertSprite(sprite, false, bytes)
+      }
+    }
   }
 
   deleteSprite(s: Sprite) {
-    this.patch(this.project, { sprites: this.project.sprites.filter(a => a !== s) }, { sprite: null, editing: false })
+    const bytes = s.costumes.reduce((n, c) => n + c.box.data.length, 0)
+    this.patch(this.project, { sprites: this.project.sprites.filter(a => a !== s) }, { sprite: null, editing: false }, bytes)
   }
 
   toggle(s: Sprite) { this.patch(s, { visible: !s.visible }) }
@@ -171,15 +257,19 @@ export class Editor {
     if (this.sprite) return this.position(add(this.sprite.position, delta))
   }
 
-  duplicate() {
+  duplicate(asset?: Asset): string | void {
     const s = this.sprite
-    if (!s) return
-    const item = this.editing ? current(s) : s
-    const name = item.name.slice(0, 43) + ' copy'
-    const size = current(s).box.size
-    return this.editing
-      ? this.addCostume(name, size, true)
-      : this.addSprite(name, size, add(s.position, [2, 0, 2]), s)
+    if (!asset) {
+      if (!s) asset = { kind: 'backdrop', value: this.project.backdrop }
+      else if (this.editing) asset = { kind: 'costume', value: current(s) }
+      else asset = { kind: 'sprite', value: s }
+    }
+    const name = asset.value.name.slice(0, 43) + ' copy'
+    switch (asset.kind) {
+      case 'sprite': return this.addSprite(name, current(asset.value).box.size, add(asset.value.position, [2, 0, 2]), asset.value)
+      case 'costume': return this.insertCostume({ ...asset.value, name })
+      case 'backdrop': return this.addBackdrop(name, asset.value.box)
+    }
   }
 
   turn(axis: number, sign: 1 | -1) {
@@ -196,17 +286,32 @@ export class Editor {
     if (s.costumes.length >= MAX_COSTUMES) return 'This sprite already has 32 costumes.'
     if (!validSize(size, MAX_COSTUME)) return 'Choose a costume size from 1 to 64 per axis.'
     if (byteCount(this.project) + volume(size) > MAX_BYTES) return 'The project is at its voxel limit.'
-    const c = copy ? copyCostume(current(s), name) : makeCostume(name, size)
-    this.patch(s, { costumes: [...s.costumes, c], active: s.costumes.length }, { sprite: s, editing: true })
+    if (copy) return this.insertCostume({ ...current(s), name })
+    const c = makeCostume(uniqueName(s.costumes, name), size)
+    this.patch(s, { costumes: [...s.costumes, c], active: s.costumes.length }, { sprite: s, editing: true }, c.box.data.length)
   }
 
-  deleteCostume() {
+  private insertCostume(source: Costume) {
+    const s = this.sprite
+    if (!s) return 'Select a sprite first.'
+    if (s.costumes.length >= MAX_COSTUMES) return 'This sprite already has 32 costumes.'
+    const bytes = source.box.data.length
+    if (byteCount(this.project) + bytes > MAX_BYTES) return 'The project is at its voxel limit.'
+    const c = copyCostume(source, uniqueName(s.costumes, source.name))
+    const costumes = [...s.costumes, c], active = s.costumes.length
+    const position = fittedPosition({ ...s, costumes, active }, this.project.stage.size)
+    if (!position) return outside
+    this.patch(s, { costumes, active, position }, { sprite: s, editing: true }, bytes)
+  }
+
+  deleteCostume(index = this.sprite?.active) {
     const s = this.sprite
     if (!s || s.costumes.length === 1) return
-    const costumes = s.costumes.filter((_, i) => s.active !== i)
-    const active = Math.min(s.active, costumes.length - 1)
+    if (index === undefined || !s.costumes[index]) return
+    const costumes = s.costumes.filter((_, i) => i !== index)
+    const active = index === s.active ? Math.min(index, costumes.length - 1) : costumes.indexOf(current(s))
     if (!fits({ ...s, costumes, active }, this.project.stage.size)) return outside
-    this.patch(s, { costumes, active })
+    this.patch(s, { costumes, active }, this.selection, s.costumes[index].box.data.length)
   }
 
   switchCostume(active: number) {
